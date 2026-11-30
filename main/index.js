@@ -156,7 +156,7 @@ const TRIAL_LEN = 10, TRIAL_RUN_MS = 20 * 60e3, SUB_LEN = 5;
 // for 5 powers, 1.5 for 6–9 and 2.5 for all ten (which passes the level and opens the next). A level can be tried
 // again after its cooldown, counted from the last attempt: none for I, 5 min for II–III, 10 min for IV–X.
 // (app.js trialXp / trialCooldownMs are the same.)
-export const trialCooldownMs = (level) => (level <= 1 ? 0 : level <= 3 ? 5 * 60e3 : 10 * 60e3);
+export const trialCooldownMs = () => 0;   // (2026-11-30, the user: "remove all trial cooldowns")
 // 15.12 regrades: bump when a checker fix (or a corrected database) should look at old wrong answers again. A run is
 // keyed by this and the question database's build, so a new database re-runs it too (only answers still wrong).
 export const REGRADE_V = "15.125";   // 15.125: a buzz between "(*)" and the next word is a power; 15.20: "accept either nickname or number"; 15.41: one name's spellings (SAME_NAME); 15.61: subcategory trials refunded (_trialRepair); 15.77: a misspelled extra word, exact hidden accepts first; 15.121: a name misspelled after its required initial (15.118), vowel-only misspellings of a name, a 4-letter swap

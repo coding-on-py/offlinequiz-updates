@@ -74,6 +74,227 @@ const LAN_API = {
   async delete() { return { ok: true }; },
 };
 const WEB_ZONE = (() => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch (e) { return ""; } })();
+// (15.169) the website's server between two runs (a deploy, a restart): nginx answers 502/503/504 with its own HTML page,
+// which r.json() turned into "Unexpected token '<'". Said plainly instead.
+const WEB_DOWN = "the site is restarting. Try again in a few seconds";
+const webDown = (r) => !r.ok && [502, 503, 504].includes(r.status) && !/json/i.test(r.headers.get("content-type") || "");
+// (15.169) The website's page brings this visitor's first answers (server.js bootScript, window.QB_BOOT): the account,
+// settings, plugin data, the review count, the streak, the shop, clubs and the games' level, by the addresses the page
+// asks for them. Those first asks are answered from it, so the top bar and the home are right in the first frame, not
+// a round trip later. A write drops what it may have changed (all of it, for most), and all of it goes half a minute
+// after the page came. Without it (the app, an older server) every ask goes to the server as before.
+const BOOT = (() => { const b = IS_WEB && window.QB_BOOT; return b && typeof b === "object" && b.api && typeof b.api === "object" ? b : null; })();
+const BOOT_KEEP = 30000;
+// (15.169) the question database's build, from the page (kept data that comes from the database is by its build)
+const BOOT_DB_BUILT = (() => { try { const d = BOOT && BOOT.api && BOOT.api["/api/db-info"]; return d && d.built ? String(d.built) : ""; } catch (e) { return ""; } })();
+function bootAnswer(url) {
+  if (!BOOT || !BOOT.api) return undefined;
+  if (Date.now() - (BOOT.at || 0) > BOOT_KEEP) { BOOT.api = null; return undefined; }
+  // someone new (no data anywhere yet): no days practiced, today by their own clock (the server can't know it yet)
+  if (BOOT.fresh && /^\/api\/activity\?/.test(url)) { const d = new Date(), p = (n) => String(n).padStart(2, "0"); return { today: d.getFullYear() + "-" + p(d.getMonth() + 1) + "-" + p(d.getDate()), streak: 0, best: 0, days: [] }; }
+  if (!Object.prototype.hasOwnProperty.call(BOOT.api, url)) return undefined;
+  try { return structuredClone(BOOT.api[url]); } catch (e) { return JSON.parse(JSON.stringify(BOOT.api[url])); }
+}
+// what a write makes old: its own reads where that's all it touches, else everything the page brought
+const BOOT_WRITES = [[/^\/api\/profile-settings$/, /^\/api\/profile-settings$/], [/^\/api\/plugin-data$/, /^\/api\/plugin-data\?/], [/^\/api\/account\/profile$/, /^\/api\/account\/me$/]];
+function bootWrote(url) {
+  if (!BOOT || !BOOT.api) return;
+  const path = String(url).split("?")[0];
+  if (/^\/api\/(evaluate-|parse-answerline|plugin-stats$|mp\/ticket$|reports$)/.test(path)) return;
+  const hit = BOOT_WRITES.find(([w]) => w.test(path));
+  if (hit) { for (const k of Object.keys(BOOT.api)) if (hit[1].test(k)) delete BOOT.api[k]; return; }
+  BOOT.api = null; BOOT.starredIds = null; BOOT.friendsIncoming = null;
+}
+// (15.169) The website, far from its server: what the first screen doesn't show (the next pages' lists, Search's other
+// orders, the leaderboards, the lobby, the Store's list, a review's questions) waits until the first screen is done,
+// so none of it queues in front of what's being looked at. Done = the page has loaded and gone quiet a moment, or the
+// visitor did something (a click, a key, a scroll), or six seconds. The app (all on one machine) starts them as before.
+const _firstScreen = { done: !IS_WEB, fns: [] };
+function firstScreenDone() {
+  if (_firstScreen.done) return;
+  _firstScreen.done = true;
+  _firstScreen.at = Math.round(performance.now());   // (tests read it: window.qbFirstScreenAt)
+  for (const fn of _firstScreen.fns.splice(0)) { try { fn(); } catch (e) { console.error(e); } }
+}
+function afterFirstScreen(fn) { if (_firstScreen.done) fn(); else _firstScreen.fns.push(fn); }
+window.qbFirstScreenAt = () => (_firstScreen.done ? _firstScreen.at || 0 : null);
+if (IS_WEB) {
+  const quiet = () => setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(firstScreenDone, { timeout: 1200 }) : firstScreenDone()), 700);
+  if (document.readyState === "complete") quiet(); else window.addEventListener("load", quiet, { once: true });
+  const acted = () => setTimeout(firstScreenDone, 250);   // (what the click itself asks for goes first)
+  for (const t of ["pointerdown", "keydown", "wheel", "touchstart"]) window.addEventListener(t, acted, { once: true, passive: true, capture: true });
+  setTimeout(firstScreenDone, 6000);
+}
+// ── (15.169) What this browser saw last, kept between visits (Keep) ──
+// Every page opens at once on the last data it had, then takes the server's in place. The kept reads (READS below)
+// are kept here as they come, and pages with data of their own (Sets, Frequency, Trials, the Store, the lobby's rooms,
+// Lessons) keep theirs with Keep.get(name) / Keep.set(name, data). localStorage, by who's looking (an account, or the
+// visitor), one key a name ("qb-kept:<who>:<name>"), written when the page is idle, the oldest dropped past 1 M
+// characters in all (one name up to 300 K; plugins share the storage), every read and write in try/catch (a private window, a full storage:
+// nothing kept, nothing breaks). Keep.clear() frees it all for something that matters more (extensions.js plugins).
+const Keep = (() => {
+  const P = "qb-kept:", MAX = 1000000, ONE = 300000;
+  const ls = () => { try { return window.localStorage; } catch (e) { return null; } };
+  const hash = (s) => { let h = 2166136261; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); } return (h >>> 0).toString(36); };
+  const bootMe = BOOT && BOOT.api ? BOOT.api["/api/account/me"] : null;
+  const ownerOf = (u) => (u ? "a" + hash(String(u.email || u.handle || "me")) : "v");
+  // who's looking: the account, the visitor ("v"), the app with no account ("v" too); null while not known
+  function owner() {
+    if (IS_LAN) return null;
+    try { if (Account.known) return ownerOf(Account.user); } catch (e) {}   // (Account is defined further down)
+    return bootMe ? ownerOf(bootMe.user) : null;
+  }
+  let idx = null, idxFor = null;   // this owner's list: { name: [at, size] }
+  function index(o) {
+    if (idxFor === o && idx) return idx;
+    idxFor = o; idx = {};
+    try { const v = JSON.parse(ls().getItem(P + o + "#") || "{}"); if (v && typeof v === "object") idx = v; } catch (e) {}
+    return idx;
+  }
+  const rm = (k) => { try { ls().removeItem(k); } catch (e) {} };
+  // the oldest of this owner's go until it holds `room` less than its cap
+  function trim(o, ix, room, keep) {
+    let total = 0; for (const k in ix) total += ix[k][1] || 0;
+    for (const [k] of Object.entries(ix).sort((a, b) => a[1][0] - b[1][0])) {
+      if (total + room <= MAX) break;
+      if (k === keep) continue;
+      total -= ix[k][1] || 0; delete ix[k]; rm(P + o + ":" + k);
+    }
+  }
+  function put(o, ix, k, s) {
+    try { ls().setItem(k, s); return true; } catch (e) {}
+    // full: half of what's kept goes (the oldest), then once more
+    const names = Object.entries(ix).sort((a, b) => a[1][0] - b[1][0]);
+    for (const [n] of names.slice(0, Math.ceil(names.length / 2))) { delete ix[n]; rm(P + o + ":" + n); }
+    try { ls().setItem(k, s); return true; } catch (e) { return false; }
+  }
+  const pend = new Map(); let timer = 0;
+  function flush() {
+    timer = 0;
+    idxFor = null;   // (read again: another tab may have written it)
+    for (const [name, x] of [...pend]) {
+      pend.delete(name);
+      let s; try { s = JSON.stringify({ at: x.at, d: x.d }); } catch (e) { continue; }
+      const ix = index(x.o);
+      if (s.length > ONE) { if (ix[name]) { delete ix[name]; rm(P + x.o + ":" + name); put(x.o, ix, P + x.o + "#", JSON.stringify(ix)); } continue; }
+      trim(x.o, ix, s.length, name);
+      if (put(x.o, ix, P + x.o + ":" + name, s)) ix[name] = [x.at, s.length]; else delete ix[name];
+      put(x.o, ix, P + x.o + "#", JSON.stringify(ix));
+    }
+  }
+  const soon = () => { if (!timer) timer = setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(flush, { timeout: 3000 }) : flush()), 500); };
+  // (once, when idle) what other accounts here kept and haven't looked at in two weeks goes
+  function sweep() {
+    const s = ls(); if (!s) return;
+    const me = owner(), newest = {};
+    try {
+      for (let i = 0; i < s.length; i++) { const k = s.key(i); if (!k || !k.startsWith(P) || !k.endsWith("#")) continue; const o = k.slice(P.length, -1); let t = 0; try { for (const v of Object.values(JSON.parse(s.getItem(k) || "{}"))) t = Math.max(t, v[0] || 0); } catch (e) {} newest[o] = t; }
+      const old = Object.keys(newest).filter((o) => o !== me && Date.now() - newest[o] > 14 * 864e5);
+      if (old.length) for (const k of Object.keys(s)) if (old.some((o) => k.startsWith(P + o + ":") || k === P + o + "#")) rm(k);
+    } catch (e) {}
+  }
+  return {
+    owner,
+    // { at, d } as it was last kept (d is a fresh copy every time), or null
+    get(name) {
+      const o = owner(); if (!o) return null;
+      const p = pend.get(name); if (p && p.o === o) return { at: p.at, d: copyKept(p.d) };
+      try { const s = ls().getItem(P + o + ":" + name); if (!s) return null; const v = JSON.parse(s); return v && v.at && v.d !== undefined ? v : null; } catch (e) { return null; }
+    },
+    set(name, d) { const o = owner(); if (!o || d === undefined) return; pend.set(name, { o, d, at: Date.now() }); soon(); },
+    drop(name) { const o = owner(); if (!o) return; pend.delete(name); const ix = index(o); if (ix[name]) { delete ix[name]; rm(P + o + ":" + name); put(o, ix, P + o + "#", JSON.stringify(ix)); } },
+    // signing out: this account's go (nothing of theirs stays on a shared computer)
+    dropMine() { const o = owner(); if (!o || o === "v") return; pend.clear(); try { for (const k of Object.keys(ls())) if (k.startsWith(P + o + ":") || k === P + o + "#") rm(k); } catch (e) {} idx = null; },
+    clear() { pend.clear(); idx = null; try { for (const k of Object.keys(ls())) if (k.startsWith(P)) rm(k); } catch (e) {} },
+    sweep,
+  };
+})();
+// (15.169) someone new to the site (no visitor cookie yet: the page says so) has nothing of a visitor's before them
+if (BOOT && BOOT.fresh) { try { for (const k of Object.keys(window.localStorage)) if (k.startsWith("qb-kept:v:") || k === "qb-kept:v#") window.localStorage.removeItem(k); } catch (e) {} }
+function copyKept(d) { try { return structuredClone(d); } catch (e) { return d; } }
+// (15.169) Keep's big brother, for what's the same for everyone and too big for localStorage (the category tree, the
+// Store's list): IndexedDB, by a name that says which version it is (the question database's build, say). get() is a
+// promise (a few ms; null when there's none, or no IndexedDB); set() replaces what was kept under the same `family`.
+const KeepBig = (() => {
+  let dbp = null;
+  const open = () => dbp || (dbp = new Promise((ok) => {
+    try {
+      const r = indexedDB.open("qb-kept", 1);
+      r.onupgradeneeded = () => { try { r.result.createObjectStore("big"); } catch (e) {} };
+      r.onsuccess = () => ok(r.result); r.onerror = () => ok(null); r.onblocked = () => ok(null);
+    } catch (e) { ok(null); }
+  }));
+  const tx = (mode, fn) => open().then((db) => new Promise((ok) => {
+    if (!db) { ok(null); return; }
+    try { const t = db.transaction("big", mode), st = t.objectStore("big"), r = fn(st); t.oncomplete = () => ok(r && "result" in r ? r.result : null); t.onerror = t.onabort = () => ok(null); } catch (e) { ok(null); }
+  }));
+  return {
+    get: (key) => (IS_LAN ? Promise.resolve(null) : tx("readonly", (st) => st.get(key)).then((v) => (v && v.d !== undefined ? v : null), () => null)),
+    // family: what else is the same thing in another version ("tree:tossups:"), dropped as this one is kept
+    set(key, d, family) {
+      if (IS_LAN) return;
+      tx("readwrite", (st) => {
+        st.put({ at: Date.now(), d }, key);
+        if (family) { const c = st.openKeyCursor(); c.onsuccess = () => { const k = c.result; if (!k) return; if (String(k.key).startsWith(family) && k.key !== key) st.delete(k.key); k.continue(); }; }
+      });
+    },
+  };
+})();
+window.QBKeepBig = KeepBig;
+window.QBKeep = Keep;
+afterFirstScreen(() => setTimeout(() => (window.requestIdleCallback || setTimeout)(() => Keep.sweep()), 8000));
+// (round 6; the user: "can you make the website page auto update? like i have to refresh it every time you make an
+// update") the website checks every 30 seconds (and on coming back to the tab) what code the server has. After a deploy
+// it reloads itself where it is, as soon as the visitor isn't in the middle of something: a question being read or
+// answered, a trial, a multiplayer room, the North Pole, a window open, typing, or a click in the last few seconds.
+// Reading a lesson waits for the next page change or a return to the tab. Never twice in ten minutes.
+if (IS_WEB && !window.QB_LAN) afterFirstScreen(function siteWatch() {
+  const mine = (document.querySelector('meta[name="qb-site-v"]') || {}).content || "";
+  if (!mine) return;
+  // (a reload keeps your place: where the page was scrolled comes back)
+  try {
+    const kept = JSON.parse(sessionStorage.getItem("qb-site-place") || "null"); sessionStorage.removeItem("qb-site-place");
+    // (every scrolled part with an id, and the window; again as the page fills in, until it gets there)
+    if (kept && kept.path === location.pathname) for (const ms of [80, 400, 1000, 2000]) setTimeout(() => { for (const [id, top] of Object.entries(kept.ids || {})) { const el = document.getElementById(id); if (el && Math.abs(el.scrollTop - top) > 2) el.scrollTop = top; } if (kept.y && Math.abs(scrollY - kept.y) > 2) scrollTo(0, kept.y); }, ms);
+  } catch (e) {}
+  let pending = false, last = Date.now();
+  for (const e of ["keydown", "pointerdown", "input", "wheel", "touchstart"]) addEventListener(e, () => { last = Date.now(); }, { capture: true, passive: true });
+  const busy = () => {
+    try {
+      if (document.querySelector(".np-root, #trial-done")) return true;
+      // (a window that's showing: the settings and category windows stay in the page, hidden, all the time)
+      if ([...document.querySelectorAll(".qb-overlay:not(.hidden):not([hidden])")].some((x) => x.isConnected && getComputedStyle(x).display !== "none" && getComputedStyle(x).visibility !== "hidden")) return true;
+      const a = document.activeElement;
+      if (a && (a.isContentEditable || (/^(INPUT|TEXTAREA)$/.test(a.tagName) && String(a.value || "").trim()))) return true;
+      if (typeof trialRunning === "function" && trialRunning()) return true;
+      // a question being read or answered, on the practice page you're looking at (a session parked while you're
+      // elsewhere on the site doesn't hold an update back)
+      if (document.querySelector("#practice-screen.active") && state.sessionActive && state.currentQuestion && !state.resultAreaVisible) return true;
+      if (/^\/(multiplayer|diagnostic)\/./.test(location.pathname)) return true;
+      return false;
+    } catch (e) { return true; }
+  };
+  const reading = () => /^\/lessons\/./.test(location.pathname);
+  // never a loop: if the page already reloaded for this very version and still came back older (a cache in the way),
+  // it doesn't try again for ten minutes; a newer deploy is always taken
+  const looped = (v) => { try { const r = JSON.parse(sessionStorage.getItem("qb-site-reload") || "null"); return !!(r && r.v === v && Date.now() - r.at < 600000); } catch (e) { return false; } };
+  let want = "";
+  const go = () => {
+    try { sessionStorage.setItem("qb-site-reload", JSON.stringify({ v: want, at: Date.now() })); const ids = {}; document.querySelectorAll("[id]").forEach((el) => { if (el.scrollTop > 0) ids[el.id] = el.scrollTop; }); sessionStorage.setItem("qb-site-place", JSON.stringify({ path: location.pathname, ids, y: scrollY })); } catch (e) {}
+    location.reload();
+  };
+  const tryNow = (why) => { if (!pending || busy()) return; if (why === "nav" || why === "back" || (!reading() && Date.now() - last > 3000)) go(); };
+  const check = async () => {
+    if (document.hidden) return;
+    try { const r = await fetch("/api/site-version", { cache: "no-store", credentials: "same-origin" }); const j = await r.json(); if (j && j.v && j.v !== mine && !looped(j.v)) { want = j.v; pending = true; tryNow("found"); } } catch (e) {}
+  };
+  setInterval(check, 20000);
+  setInterval(() => tryNow("tick"), 2000);
+  document.addEventListener("visibilitychange", () => { if (document.hidden) return; if (pending) tryNow("back"); else check(); });
+  addEventListener("focus", () => { if (!pending) check(); });
+  const push = history.pushState;
+  history.pushState = function () { const r = push.apply(this, arguments); if (pending) setTimeout(() => tryNow("nav"), 0); return r; };
+});
 const API = IS_LAN ? LAN_API : isElectron
   ? {
       get(url) {
@@ -176,12 +397,18 @@ const API = IS_LAN ? LAN_API : isElectron
   : {
       // 30 s: a heavy first-time answer (a category's frequency list, a very common
       // word) can take a while on the website's server; a timeout says so in words
-      async get(url, timeoutMs = 30000) {
+      async get(url, timeoutMs = 30000, _again) {
+        const booted = bootAnswer(url); if (booted !== undefined) return booted;   // (15.169) the page brought it
         const controller = new AbortController();
         const timer = setTimeout(() => controller.abort(new Error("timeout")), timeoutMs);
         try {
           // (15.110) with the visitor's time zone: their days (questions in a day, streaks) run midnight to midnight there
-          const r = await fetch(url, { signal: controller.signal, headers: WEB_ZONE ? { "X-QB-Zone": WEB_ZONE } : {} });
+          // (15.169) no-store: answers are never kept by the browser anyway, and with it two asks for the same address go
+          // side by side (the browser's cache held the second until the first had come back: practice's 8 batches of
+          // questions came one round trip apart)
+          const r = await fetch(url, { signal: controller.signal, cache: "no-store", headers: WEB_ZONE ? { "X-QB-Zone": WEB_ZONE } : {} });
+          // (15.169) a restart's moment (nginx's 502 page, not JSON): try once more after a breath, then say so in words
+          if (webDown(r)) { if (!_again) { clearTimeout(timer); await new Promise((ok) => setTimeout(ok, 1800)); return this.get(url, timeoutMs, true); } throw new Error(WEB_DOWN); }
           return r.json();
         } catch (e) {
           if (controller.signal.aborted) throw new Error("the server took too long to answer. Try again in a moment");
@@ -201,6 +428,7 @@ const API = IS_LAN ? LAN_API : isElectron
             body: JSON.stringify(data),
             signal: controller.signal,
           });
+          if (webDown(r)) throw new Error(WEB_DOWN);
           return r.json();
         } catch (e) {
           if (controller.signal.aborted) throw new Error("the server took too long to answer. Try again in a moment");
@@ -212,6 +440,7 @@ const API = IS_LAN ? LAN_API : isElectron
       },
       async delete(url) {
         const r = await fetch(url, { method: "DELETE" });
+        if (webDown(r)) throw new Error(WEB_DOWN);
         return r.json();
       },
     };
@@ -219,8 +448,17 @@ const API = IS_LAN ? LAN_API : isElectron
   const post = API.post.bind(API), del = API.delete.bind(API);
   // (15.164) and again once the server has it: what was read while it was on its way is from before it
   const settled = (r, url) => { Promise.resolve(r).then(() => readsWritten(url, true), () => readsWritten(url, true)); return r; };
-  API.post = (url, data, timeoutMs) => { const r = post(url, data, timeoutMs); if (SYNC_WRITES.test(url)) cloudDirty(); readsWritten(url); return settled(r, url); };
-  API.delete = (url) => { const r = del(url); if (/^\/api\/sessions\//.test(url)) cloudDirty(); readsWritten(url); return settled(r, url); };
+  API.post = (url, data, timeoutMs) => {
+    // (15.169) a regrade changes something only when it says so (nearly always it has nothing new): only then are the
+    // kept reads old
+    if (/^\/api\/regrade$/.test(url)) {
+      const r = post(url, data, timeoutMs);
+      Promise.resolve(r).then((x) => { if (x && x.ok && !x.already && (x.regraded > 0 || (x.trials || []).length)) { bootWrote(url); readsWritten(url); readsWritten(url, true); } }, () => {});
+      return r;
+    }
+    bootWrote(url); const r = post(url, data, timeoutMs); if (SYNC_WRITES.test(url)) cloudDirty(); readsWritten(url); return settled(r, url);
+  };
+  API.delete = (url) => { bootWrote(url); const r = del(url); if (/^\/api\/sessions\//.test(url)) cloudDirty(); readsWritten(url); return settled(r, url); };
 }
 // ── Reads kept and fetched ahead (15.76) ──
 // The pages people open (Profile, Statistics, Leaderboards, Clubs, Friends, a player's card) read through here: a GET
@@ -246,6 +484,25 @@ const _reads = new Map();   // url → { data, at, p, kind }
 let _readsGen = 0;
 const readRule = (url) => READS.find((r) => r[0].test(url)) || null;
 const copyOf = (d) => { try { return structuredClone(d); } catch (e) { return d; } };
+// (15.169) which kept reads are kept between visits too (Keep): the website's own (the player's, the social pages',
+// the admins', the set list and a set's packets); the app's own are on this computer, so only what comes from the server
+const KEEP_STATIC = /^\/api\/(sets|packets-for-set)(\?|$)/;
+const keepsRead = (url, kind) => !IS_LAN && (kind === "social" || kind === "admin" || (IS_WEB && (kind === "mine" || (kind === "static" && KEEP_STATIC.test(url)))));
+// a big read kept in part: Starred's first 50 questions (what its page shows first) and how many there are
+const KEEP_PART = { "/api/starred": (d) => (d && Array.isArray(d.starred) && d.starred.length > 50 ? { ...d, starred: d.starred.slice(0, 50), partOf: d.starred.length } : d) };
+const keptForm = (url, d) => (KEEP_PART[url] ? KEEP_PART[url](d) : d);
+// what was kept from an earlier visit, put in the kept reads (marked old: API.get never hands it out, API.peek and
+// API.getQuick paint it and fetch the new one)
+function readKept(url) {
+  const e = _reads.get(url);
+  if (e && e.data !== undefined) return e;
+  const rule = readRule(url); if (!rule || !keepsRead(url, rule[2])) return e;
+  const k = Keep.get("r:" + url); if (!k) return e;
+  const n = e || { kind: rule[2] };
+  n.data = k.d; n.at = k.at; n.stale = true; n.g = -1; n.kept = true;
+  _reads.set(url, n);
+  return n;
+}
 {
   const get = API.get.bind(API);
   const fetchRead = (url, kind) => {
@@ -254,7 +511,7 @@ const copyOf = (d) => { try { return structuredClone(d); } catch (e) { return d;
     const g = _readsGen;
     const p = get(url).then((d) => {
       if (e.p === p) e.p = null;
-      if (d && !d.error && g >= (e.g || 0)) { e.data = d; e.at = Date.now(); e.stale = g !== _readsGen; e.g = g; }
+      if (d && !d.error && g >= (e.g || 0)) { e.data = d; e.at = Date.now(); e.stale = g !== _readsGen; e.g = g; e.kept = false; if (keepsRead(url, kind)) Keep.set("r:" + url, keptForm(url, d)); }
       return d;
     }, (err) => { if (e.p === p) e.p = null; throw err; });
     e.p = p; e.pg = g;
@@ -276,7 +533,7 @@ const copyOf = (d) => { try { return structuredClone(d); } catch (e) { return d;
   // Everything else reads with API.get, which waits for the new one after a write, as before
   API.getQuick = (url, onFresh) => {
     const rule = readRule(url); if (!rule) return get(url);
-    const e = _reads.get(url), now = Date.now();
+    const e = readKept(url), now = Date.now();
     if (e && e.data !== undefined) {
       if (e.stale || now - e.at > rule[1] / 2) {
         const before = JSON.stringify(e.data);
@@ -288,7 +545,10 @@ const copyOf = (d) => { try { return structuredClone(d); } catch (e) { return d;
   };
   API.fetchRead = (url) => { const rule = readRule(url); return rule ? fetchRead(url, rule[2]) : get(url); };
   // (15.164) what's kept for a read, however old (null: never fetched): a page paints it at once, then takes the new one
-  API.peek = (url) => { const e = _reads.get(url); return e && e.data !== undefined ? copyOf(e.data) : null; };
+  // (15.169) and what was kept from an earlier visit (Keep)
+  API.peek = (url) => { const e = readKept(url); return e && e.data !== undefined ? copyOf(e.data) : null; };
+  // (15.169) how old what API.peek hands out is (ms; Infinity: nothing), and whether it's from an earlier visit
+  API.peekAge = (url) => { const e = readKept(url); return e && e.data !== undefined ? Date.now() - (e.at || 0) : Infinity; };
   // (15.164) a page's own read as it opens, after it has painted what was kept (API.peek): the server's, unless what's
   // kept is from the last moment (a second and a half), so what other people changed shows (the page redraws if it differs)
   API.getNew = (url, maxAge = 1500) => {
@@ -369,7 +629,12 @@ function aheadPage() {
   ahead(urls);
   for (const el of _ahead.vis) { if (el.isConnected) ahead(aheadUrls(el)); else _ahead.vis.delete(el); }
 }
-function aheadSoon(ms) { clearTimeout(_ahead.t); _ahead.t = setTimeout(aheadPage, ms == null ? 120 : ms); }
+function aheadSoon(ms) {
+  clearTimeout(_ahead.t);
+  // (15.169) the website's first screen comes first: its links' pages are fetched once it's done
+  if (!_firstScreen.done) { if (!aheadSoon.held) { aheadSoon.held = true; afterFirstScreen(() => aheadSoon(250)); } return; }
+  _ahead.t = setTimeout(aheadPage, ms == null ? 120 : ms);
+}
 // another page: the last one's list goes
 function aheadNewPage() {
   _ahead.q = []; _ahead.have.clear(); _ahead.vis.clear();
@@ -381,7 +646,8 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) { _a
 // a write: the player's own reads (and the boards their numbers are on) are out of date
 let _warmT = 0;
 function readsWritten(url, done) {
-  if (/^\/api\/(evaluate-|reports|plugin-data|plugin-stats)/.test(url)) return;
+  // (15.169) nor the settings (none of these reads is made from them), a room's ticket or a parse: no kept read changes
+  if (/^\/api\/(evaluate-|reports|plugin-data|plugin-stats|profile-settings|mp\/ticket|parse-answerline)/.test(url)) return;
   _readsGen++;
   if (done) { for (const [, e] of _reads) if (e.kind !== "static") e.stale = true; return; }   // (15.164) answered: just marked again
   // (15.86) kept, marked stale: a page opens on them at once and redraws when the new ones come (API.getQuick), which
@@ -451,7 +717,12 @@ const PANEL_KEYS = new Set(["qb-filters", "qb-use-weights", "qb-strictness", "qb
   "qb-hide-pron", "qb-hide-notes", "qb-buzz-window", "qb-buzz-timeout", "qb-bonus-timer", "qb-bonus-after", "qb-auto-reveal"]);
 function lsSet(key, value) {
   if (_panelLent && PANEL_KEYS.has(key)) return;
-  window.localStorage.setItem(key, value);
+  // (15.169) the same value again is no change to send (start-up wrote the voice speed back every load: a profile save,
+  // and with it every kept read marked old and fetched again)
+  const was = window.localStorage.getItem(key);
+  // (15.169) a full storage: what pages kept between visits (Keep) makes room for a setting
+  try { window.localStorage.setItem(key, value); } catch (e) { Keep.clear(); window.localStorage.setItem(key, value); }
+  if (was === String(value)) return;
   clearTimeout(_profileSyncTimer);
   _profileSyncTimer = setTimeout(pushProfileSettings, 800);
 }
@@ -491,7 +762,7 @@ async function loadProfileSettings() {
   try {
     const d = await API.get("/api/profile-settings");
     const p = d && d.settings;
-    if (!p) { pushProfileSettings(); return; }
+    if (!p) { afterFirstScreen(pushProfileSettings); return; }   // (15.169) the website: once the first screen is done
     // a copy saved before the default strictness was 10 gets the same one-time change (and goes back up changed)
     let migrated = false;
     if (p.settings && !(Number(p.settings.strictV) >= 2)) { const f = migrateStrictness(p.settings, p.filters); if (f && p.filters) p.filters = f; migrated = true; }
@@ -728,10 +999,10 @@ function keyLabelHtml(action, label) {
 }
 function updateKeyLabels() {
   const startBtn = $("#btn-start-session");
-  if (startBtn && !state.sessionActive) startBtn.innerHTML = keyLabelHtml("start-skip", "Start Session");
+  if (startBtn && !state.sessionActive) startBtn.innerHTML = keyLabelHtml("start-skip", "Start session");
   const endBtn = $("#btn-end-session");
   if (endBtn) { endBtn.textContent = "End"; endBtn.title = "End session (" + keyDisplay("end-session") + ")"; }
-  [["#btn-home"], ["#btn-stats-home"], ["#btn-settings-home"], ["#btn-player-home"], ["#btn-db-home"], ["#btn-ext-home"], ["#btn-download-home"], ["#btn-friends-home"], ["#btn-leaderboards-home"], ["#btn-store-home"], ["#btn-streaks-home"], ["#btn-trials-home"], ["#btn-admin-home"], ["#btn-clubs-home"], ["#btn-dx-home"], ["#btn-irl-home"], ["#btn-report-home"], ["#btn-link-home"]]
+  [["#btn-home"], ["#btn-stats-home"], ["#btn-settings-home"], ["#btn-player-home"], ["#btn-db-home"], ["#btn-ext-home"], ["#btn-download-home"], ["#btn-friends-home"], ["#btn-leaderboards-home"], ["#btn-store-home"], ["#btn-streaks-home"], ["#btn-trials-home"], ["#btn-admin-home"], ["#btn-clubs-home"], ["#btn-dx-home"], ["#btn-irl-home"], ["#btn-report-home"], ["#btn-link-home"], ["#btn-games-home"]]
     .forEach(([sel]) => { const el = $(sel); if (el) { el.innerHTML = ic("left", 16) + "Back"; el.title = "Back (" + keyDisplay("home") + ")"; } });
   const psk = $("#placeholder-start-key"); if (psk) psk.textContent = keyDisplay("start-skip");
 }
@@ -1070,7 +1341,7 @@ function TagField(opts) {
     if (!self.compose) { sugg.hidden = true; sugg.innerHTML = ""; return; }
     if (!_tagVocab) {
       sugg.hidden = false;
-      sugg.innerHTML = '<div class="sugg-empty">Loading tags…</div>';
+      sugg.innerHTML = '<div class="sugg-empty">' + SKEL.rows(4) + '</div>';
       loadTagVocab().then(() => { if (self.compose) paintSugg(); });
       return;
     }
@@ -1222,8 +1493,9 @@ function goTo(target) {
       showScreen("extensions"); window.QB?.renderScreen(); break;
     case "settings": toggleSettings(); break;
     case "player": showScreen("player"); loadPlayer(); break;
-    case "trials": showScreen("trials"); renderTrialsPage(); break;
+    case "trials": if (canUseGames() && window.QBPlay) { openGames(["trials"]); break; } showScreen("trials"); renderTrialsPage(); break;   // (15.168) testers: Trials is a tab of Games
     case "lessons": openLessons([]); break;
+    case "games": openGames([]); break;   // (15.167) the games (play.js), testers and admins
     case "download": showScreen("download"); renderDownload(); break;
     case "friends": showScreen("friends"); renderFriends(); break;
     case "leaderboards": showScreen("leaderboards"); renderLeaderboards(); break;
@@ -1267,12 +1539,13 @@ function webPathNow() {
   switch (a.id) {
     case "title-screen": return "/";
     // (15.28: a page of its own isn't Tossups: a trial is under /trials, a review or a list leaves the address be)
-    case "practice-screen": return state.practiceKind === "trial" ? (trialLq(trialNow()) ? trialNow().lq.path || "/lessons" : "/trials") : state.practiceKind && state.practiceKind !== "own" ? null : state.mode === "bonuses" ? "/bonuses" : "/tossups";
+    case "practice-screen": return state.practiceKind === "trial" ? (trialLq(trialNow()) ? trialNow().lq.path || "/lessons" : canUseGames() ? "/games/trials" : "/trials") : state.practiceKind && state.practiceKind !== "own" ? null : state.mode === "bonuses" ? "/bonuses" : "/tossups";
     case "database-screen": return "/" + (db.includes(state.dbTab) ? state.dbTab : "search");
     case "stats-screen": return "/stats";
     case "player-screen": return "/profile";
     case "trials-screen": return "/trials";
-    case "lessons-screen": return window.QBLessons ? window.QBLessons.webPath() : "/lessons";
+    case "lessons-screen": return window.QBLessons ? window.QBLessons.webPath() : /^\/lessons(\/|$)/.test(location.pathname) ? location.pathname : "/lessons";   // (while its code comes, the address asked for stays)
+    case "games-screen": return window.QBPlay ? window.QBPlay.webPath() : "/games";
     case "friends-screen": return "/friends";
     case "leaderboards-screen": return "/leaderboards";
     case "streaks-screen": return "/streaks";
@@ -1343,6 +1616,8 @@ function webRoute(path) {
     } else if (a === "lessons") {
       // (15.137) Lessons (admins and testers): its own module, loaded only for them
       openLessons(seg.slice(1));
+    } else if (a === "games") {
+      openGames(seg.slice(1));
     } else if (a === "tags" && window.QBTopics) {
       // Database → Tags, or one tag's page (topic tags on, 15.29)
       if (b) QBTopics.openTag(b); else goTo("db-topics");
@@ -1404,7 +1679,8 @@ function updateTopbar() {
   if (active && active.id === "practice-screen" && state.practiceKind === "trial") here = trialLq(trialNow()) ? "tb-lessons" : "tb-trials";
   if (active && active.id === "streaks-screen") here = "tb-streak";
   if (active && active.id === "lessons-screen") here = "tb-lessons";
-  ["tb-streak", "tb-lessons", "tb-trials", "tb-clubs", "tb-leaderboards", "tb-plugins"].forEach((id) => { const b = document.getElementById(id); if (b) { if (id === here) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); } });
+  if (active && (active.id === "games-screen" || (active.id === "practice-screen" && state.practiceKind === "trial" && trialLq(trialNow()) && trialNow().lq.countRight))) here = "tb-games";
+  ["tb-streak", "tb-games", "tb-lessons", "tb-trials", "tb-clubs", "tb-leaderboards", "tb-plugins"].forEach((id) => { const b = document.getElementById(id); if (b) { if (id === here) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current"); } });
   renderTopbarProfile();
   fitTopbar();
 }
@@ -1471,7 +1747,7 @@ function homeBgLoadSaved() {
   try { const a = JSON.parse(lsGet(HB_LS) || "[]"); if (Array.isArray(a)) HB.pool = a.filter((c) => c && c.id && c.pre && c.ans).sort(() => Math.random() - 0.5); } catch (e) {}
 }
 function homeBgSave() {
-  try { lsSet(HB_LS, JSON.stringify([...HB.fresh, ...HB.pool].slice(-HB_KEEP))); } catch (e) {}
+  try { localStorage.setItem(HB_LS, JSON.stringify([...HB.fresh, ...HB.pool].slice(-HB_KEEP))); } catch (e) {}   // (this browser's only: no profile save)
 }
 function homeBgCard(q) {
   const raw = String(q.question_sanitized || "");
@@ -1504,7 +1780,7 @@ async function homeBgFetch(slices) {
 window.addEventListener("online", () => { HB.failAt = 0; });
 // the next card for a column: a fresh one first, else the oldest shown one not on screen now
 function homeBgNext() {
-  if (HB.fresh.length < 30) homeBgFetch(2);
+  if (HB.fresh.length < 30 && _firstScreen.done) homeBgFetch(2);   // (15.169) the website: not before the first screen is done
   let c = HB.fresh.shift();
   if (!c) {
     for (let k = 0; k < HB.pool.length; k++) { const x = HB.pool.shift(); if (!HB.live.has(x.id)) { c = x; break; } HB.pool.push(x); }
@@ -1573,8 +1849,14 @@ async function ensureHomeBg() {
   const host = document.getElementById("home-bg"); if (!host) return;
   host.classList.add("live");
   if (!HB.pool.length && !HB.fresh.length && !HB.live.size) homeBgLoadSaved();
+  // (15.169) the website's page brings a first visit's cards (server.js QB_FIRST.home: power-marked tossups that make one)
+  if (!HB.pool.length && !HB.fresh.length && !HB.live.size && window.QB_FIRST && Array.isArray(window.QB_FIRST.home)) {
+    for (const q of window.QB_FIRST.home) { const c = q && homeBgCard(q); if (c && !HB.fresh.some((x) => x.id === c.id)) HB.fresh.push(c); }
+    window.QB_FIRST.home = null;
+    if (HB.fresh.length) homeBgSave();
+  }
   if (!HB.pool.length && !HB.fresh.length && !HB.live.size) await homeBgFetch(4);   // the first visit: a big batch
-  else if (HB.fresh.length < 30) homeBgFetch(3);
+  else if (HB.fresh.length < 30) afterFirstScreen(() => homeBgFetch(3));   // (the kept ones loop meanwhile)
   homeBgLayout();
   if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   if (!HB.raf) { HB.last = 0; HB.raf = requestAnimationFrame(homeBgTick); }
@@ -1696,7 +1978,7 @@ function refreshDrawerCount() {
       const n = d && typeof d.count === "number" ? d.count : null;
       el.textContent = n == null ? "" : n.toLocaleString() + " " + (type === "bonuses" ? (n === 1 ? "bonus" : "bonuses") : (n === 1 ? "tossup" : "tossups"));
     } catch (e) { if (seq === _drawerCountSeq) el.textContent = ""; }
-  }, 250);
+  }, IS_WEB ? 600 : 250);   // (15.169) the website: one count after the clicks settle, not one per click
 }
 document.getElementById("filters-panel")?.addEventListener("change", () => { if (isSetupDrawerOpen()) refreshDrawerCount(); }, true);
 document.getElementById("filters-panel")?.addEventListener("input", () => { if (isSetupDrawerOpen()) refreshDrawerCount(); }, true);
@@ -1882,66 +2164,121 @@ document.getElementById("opt-sound-volume")?.addEventListener("change", () => So
 document.getElementById("opt-sound-clicks")?.addEventListener("change", (e) => setSoundPrefs({ clicks: e.target.checked }));
 syncSoundControls();
 
+// (15.169) the sounds again (the user: "the current sounds suck"): soft mallets, plucks and bells through one bus (a gentle
+// compressor, a soft top, a touch of room) instead of square-wave beeps. Same names as before, so every caller and
+// plugin keeps working, and still nothing plays unless Sound is turned on in Settings (off for everyone by default).
 const Sound = {
-  _ctx: null,
+  _ctx: null, _bus: null,
   _init() {
     if (!this._ctx) {
       try { this._ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch {}
     }
+    const c = this._ctx;
+    if (!c) return;
+    if (!this._bus) {
+      try {
+        const inn = c.createGain(), lp = c.createBiquadFilter(), comp = c.createDynamicsCompressor();
+        lp.type = "lowpass"; lp.frequency.value = 9500;
+        comp.threshold.value = -20; comp.knee.value = 14; comp.ratio.value = 3; comp.attack.value = 0.003; comp.release.value = 0.2;
+        inn.connect(lp); lp.connect(comp); comp.connect(c.destination);
+        // a small room: one short echo, quiet and darkened
+        const dl = c.createDelay(0.5), fb = c.createGain(), dlp = c.createBiquadFilter(), wet = c.createGain();
+        dl.delayTime.value = 0.085; fb.gain.value = 0.2; dlp.type = "lowpass"; dlp.frequency.value = 2800; wet.gain.value = 0.14;
+        inn.connect(dl); dl.connect(dlp); dlp.connect(fb); fb.connect(dl); dlp.connect(wet); wet.connect(comp);
+        this._bus = inn;
+      } catch (e) { this._bus = c.destination; }
+    }
+    try { if (c.state === "suspended") { const r = c.resume(); if (r && r.catch) r.catch(() => {}); } } catch (e) {}
   },
+  // run a sound if Sound is on: fn(start time, volume scale, context)
+  _go(fn) { const p = soundPrefs(); if (!p.on) return; this._init(); const c = this._ctx; if (!c || !this._bus) return; try { fn(c.currentTime + 0.006, p.vol / 70, c); } catch (e) {} },
+  // a tone: a mallet (marimba-like), a pluck, a bell, or a soft sine; a fast attack and a natural decay
+  _tone(f, t, dur, vol, kind = "mallet") {
+    const c = this._ctx, out = this._bus;
+    const parts = kind === "bell" ? [[1, 1], [2.01, 0.34], [3.98, 0.12], [5.43, 0.05]] : kind === "pluck" ? [[1, 1], [2, 0.32], [3, 0.12]] : kind === "soft" ? [[1, 1], [2, 0.1]] : [[1, 1], [3.93, 0.2], [9.2, 0.04]];
+    for (const [m, a] of parts) {
+      const o = c.createOscillator(), g = c.createGain(), d = dur / (m > 1 ? 1 + m * 0.3 : 1);
+      o.type = kind === "pluck" && m === 1 ? "triangle" : "sine"; o.frequency.value = f * m;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * a), t + 0.005); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+      o.connect(g); g.connect(out); o.start(t); o.stop(t + d + 0.03);
+    }
+  },
+  // a breath of noise through a filter (sweeping from f0 to f1): ticks, swishes, sparkles
+  _noise(t, dur, vol, type, f0, f1) {
+    const c = this._ctx, n = Math.max(1, Math.floor(c.sampleRate * dur)), b = c.createBuffer(1, n, c.sampleRate), d = b.getChannelData(0);
+    for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+    const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = b; f.type = type; f.Q.value = 0.9; f.frequency.setValueAtTime(f0, t); if (f1) f.frequency.exponentialRampToValueAtTime(f1, t + dur);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol), t + Math.min(0.008, dur / 4)); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+    s.connect(f); f.connect(g); g.connect(this._bus); s.start(t); s.stop(t + dur + 0.02);
+  },
+  // plugins' own sounds (ctx.host.playSound): their tone, its attack softened and its edge filtered, through the bus
   _beep(freq, len, type = "square", vol = 0.08) {
-    const p = soundPrefs();
-    if (!p.on) return;
-    vol *= p.vol / 70;   // 70 % is the sounds' own level
-    this._init();
-    if (!this._ctx) return;
-    const o = this._ctx.createOscillator();
-    const g = this._ctx.createGain();
-    o.type = type; o.frequency.value = freq;
-    g.gain.setValueAtTime(vol, this._ctx.currentTime);
-    g.gain.exponentialRampToValueAtTime(0.001, this._ctx.currentTime + len);
-    o.connect(g); g.connect(this._ctx.destination);
-    o.start(); o.stop(this._ctx.currentTime + len);
+    this._go((t, v, c) => {
+      const o = c.createOscillator(), g = c.createGain(), f = c.createBiquadFilter(), harsh = type === "square" || type === "sawtooth";
+      o.type = type; o.frequency.value = freq; f.type = "lowpass"; f.frequency.value = harsh ? Math.min(5000, freq * 3.5) : 12000;
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(Math.max(0.0002, vol * v * (harsh ? 0.6 : 1)), t + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+      o.connect(f); f.connect(g); g.connect(this._bus); o.start(t); o.stop(t + len + 0.03);
+    });
   },
   _clickAt: 0,
   _recentClick() { try { return this._clickAt && (performance.now() - this._clickAt) < 180; } catch (e) { return false; } },
-  menu()   { if (this._recentClick()) return; this._beep(800, 0.04, "square", 0.04); },
-  buzz()   { this._beep(600, 0.1, "square", 0.06); setTimeout(() => this._beep(900, 0.08, "square", 0.06), 100); },
-  correct(){ this._beep(660, 0.08, "square", 0.06); setTimeout(() => this._beep(880, 0.12, "sine", 0.07), 80); },
-  power()  { this._beep(880, 0.06, "square", 0.06); setTimeout(() => this._beep(1100, 0.06, "square", 0.06), 60); setTimeout(() => this._beep(1320, 0.12, "sine", 0.07), 120); },
-  incorrect(){ this._beep(250, 0.18, "sawtooth", 0.05); },
-  next()   { this._beep(500, 0.03, "square", 0.03); },
-  skip()   { this._beep(180, 0.12, "triangle", 0.04); },
-  star()   { if (this._recentClick()) return; this._beep(1200, 0.05, "sine", 0.04); },
-  toggle() { if (this._recentClick()) return; this._beep(700, 0.04, "triangle", 0.05); },
-  pause()  { this._beep(400, 0.05, "triangle", 0.03); },
-  achievement(){ this._beep(660, 0.08, "sine", 0.06); setTimeout(() => this._beep(880, 0.08, "sine", 0.06), 90); setTimeout(() => this._beep(1320, 0.18, "sine", 0.07), 180); },
-  click()  { if (soundPrefs().clicks) this._beep(620, 0.02, "square", 0.022); },
+  // a button press: a tiny soft tick
+  click()  { if (soundPrefs().clicks) this._go((t, v) => this._noise(t, 0.016, 0.075 * v, "bandpass", 3400)); },
+  menu()   { if (this._recentClick()) return; this._go((t, v) => this._tone(1319, t, 0.08, 0.065 * v)); },
+  toggle() { if (this._recentClick()) return; this._go((t, v) => { this._tone(988, t, 0.07, 0.04 * v); this._tone(1319, t + 0.05, 0.09, 0.04 * v); }); },
+  star()   { if (this._recentClick()) return; this._go((t, v) => { this._tone(1760, t, 0.28, 0.035 * v, "bell"); this._tone(2637, t + 0.06, 0.32, 0.028 * v, "bell"); }); },
+  pause()  { this._go((t, v) => this._tone(523, t, 0.16, 0.05 * v, "soft")); },
+  next()   { this._go((t, v) => this._noise(t, 0.08, 0.06 * v, "bandpass", 1600, 4200)); },
+  skip()   { this._go((t, v) => this._noise(t, 0.17, 0.06 * v, "lowpass", 2400, 320)); },
+  // the buzz: a quick round "ba-ding" that says you're in
+  buzz()   { this._go((t, v) => { this._tone(784, t, 0.18, 0.085 * v, "pluck"); this._tone(1175, t + 0.07, 0.28, 0.075 * v, "pluck"); this._noise(t, 0.025, 0.025 * v, "highpass", 2600); }); },
+  // right: two bright mallet notes going up a fifth, a little bell on top
+  correct(){ this._go((t, v) => { this._tone(1047, t, 0.22, 0.075 * v); this._tone(1568, t + 0.09, 0.4, 0.075 * v); this._tone(3136, t + 0.09, 0.26, 0.012 * v, "bell"); }); },
+  // a power: a quick major arpeggio and a sparkle
+  power()  { this._go((t, v) => { [1047, 1319, 1568, 2093].forEach((f, i) => this._tone(f, t + i * 0.06, 0.3 + i * 0.05, 0.07 * v)); this._noise(t + 0.18, 0.35, 0.018 * v, "highpass", 6500); this._tone(4186, t + 0.24, 0.42, 0.011 * v, "bell"); }); },
+  // wrong: two soft low notes falling, nothing harsh
+  incorrect(){ this._go((t, v) => { this._tone(330, t, 0.22, 0.08 * v, "soft"); this._tone(262, t + 0.13, 0.34, 0.08 * v, "soft"); }); },
+  // an achievement: a little bell fanfare, then a chord that rings
+  achievement(){ this._go((t, v) => { [784, 988, 1175, 1568].forEach((f, i) => this._tone(f, t + i * 0.08, 0.3, 0.055 * v, "bell")); [1568, 1976, 2349].forEach((f) => this._tone(f, t + 0.36, 0.95, 0.032 * v, "bell")); }); },
   // Halloween's lightning: a crack, then a low rumble that rolls away (filtered noise, no sound file)
   thunder() {
-    const p = soundPrefs();
-    if (!p.on) return;
-    this._init();
-    const c = this._ctx;
-    if (!c) return;
-    try { if (c.state === "suspended") c.resume(); } catch (e) {}
-    const vol = 0.45 * p.vol / 70, t = c.currentTime, len = 2.8;
-    const noise = (secs, brown) => {
-      const b = c.createBuffer(1, Math.floor(c.sampleRate * secs), c.sampleRate), d = b.getChannelData(0);
-      let last = 0;
-      for (let i = 0; i < d.length; i++) { const w = Math.random() * 2 - 1; if (brown) { last = (last + 0.02 * w) / 1.02; d[i] = last * 3.5; } else d[i] = w; }
-      const src = c.createBufferSource(); src.buffer = b; return src;
-    };
-    const rumble = noise(len, true), lp = c.createBiquadFilter(), g = c.createGain();
-    lp.type = "lowpass"; lp.frequency.setValueAtTime(1100, t); lp.frequency.exponentialRampToValueAtTime(110, t + 2);
-    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.04); g.gain.exponentialRampToValueAtTime(vol * 0.5, t + 0.6);
-    g.gain.exponentialRampToValueAtTime(vol * 0.7, t + 0.9); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
-    rumble.connect(lp); lp.connect(g); g.connect(c.destination); rumble.start(t); rumble.stop(t + len);
-    const crack = noise(0.25, false), hp = c.createBiquadFilter(), g2 = c.createGain();
-    hp.type = "highpass"; hp.frequency.value = 1800;
-    g2.gain.setValueAtTime(vol * 0.5, t); g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
-    crack.connect(hp); hp.connect(g2); g2.connect(c.destination); crack.start(t); crack.stop(t + 0.25);
+    this._go((t, v, c) => {
+      const vol = 0.45 * v, len = 2.8;
+      const noise = (secs, brown) => {
+        const b = c.createBuffer(1, Math.floor(c.sampleRate * secs), c.sampleRate), d = b.getChannelData(0);
+        let last = 0;
+        for (let i = 0; i < d.length; i++) { const w = Math.random() * 2 - 1; if (brown) { last = (last + 0.02 * w) / 1.02; d[i] = last * 3.5; } else d[i] = w; }
+        const src = c.createBufferSource(); src.buffer = b; return src;
+      };
+      const rumble = noise(len, true), lp = c.createBiquadFilter(), g = c.createGain();
+      lp.type = "lowpass"; lp.frequency.setValueAtTime(1100, t); lp.frequency.exponentialRampToValueAtTime(110, t + 2);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.04); g.gain.exponentialRampToValueAtTime(vol * 0.5, t + 0.6);
+      g.gain.exponentialRampToValueAtTime(vol * 0.7, t + 0.9); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+      rumble.connect(lp); lp.connect(g); g.connect(this._bus); rumble.start(t); rumble.stop(t + len);
+      const crack = noise(0.25, false), hp = c.createBiquadFilter(), g2 = c.createGain();
+      hp.type = "highpass"; hp.frequency.value = 1800;
+      g2.gain.setValueAtTime(vol * 0.5, t); g2.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+      crack.connect(hp); hp.connect(g2); g2.connect(this._bus); crack.start(t); crack.stop(t + 0.25);
+    });
   },
+  // (15.165) Christmas: sleigh bells, shaken twice (bright partials that die away fast, no sound file)
+  jingle() {
+    this._go((t0, v, c) => {
+      const vol = 0.05 * v;
+      const bell = (t, f0) => {
+        for (const [m, a, d] of [[1, 1, 0.42], [2.76, 0.55, 0.22], [5.4, 0.3, 0.12], [8.9, 0.16, 0.07]]) {
+          const o = c.createOscillator(), g = c.createGain();
+          o.type = "sine"; o.frequency.value = f0 * m;
+          g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol * a, t + 0.003); g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+          o.connect(g); g.connect(this._bus); o.start(t); o.stop(t + d + 0.02);
+        }
+      };
+      [0, 0.06, 0.13, 0.19, 0.34, 0.4, 0.47, 0.53].forEach((dt, i) => { bell(t0 + dt, 1900 + (i % 3) * 170); bell(t0 + dt + 0.011, 2450 + (i % 2) * 210); });
+    });
+  },
+  // one glockenspiel note: the Christmas home's baubles and lights (15.165)
+  chime(f = 1568, loud = 1) { this._go((t, v) => this._tone(f, t, 1.1, 0.06 * loud * v, "bell")); },
 };
 
 // ── Read aloud (15.61): a voice reads the question, and the text on screen follows it word by word ──
@@ -2143,14 +2480,19 @@ const Speech = (() => {
   // syllables a millisecond, learned per voice and speed (a voice's piece: what it said over how long it took)
   let paces = {}; try { paces = JSON.parse(localStorage.getItem("qb-voice-pace") || "{}") || {}; } catch (e) {}
   // (a network voice's pieces are timed by sayMs, so its pace is that model's ms a real ms, about the speed set)
-  const paceKey = (v) => String((v && (v.voiceURI || v.name)) || "") + "@" + rate().toFixed(2) + (v && v.localService === false ? "#ms2" : "");
-  const unitsPerMs = (v) => paces[paceKey(v)] || (v && v.localService === false ? rate() : 0.0046 * rate());
+  // (2026-11-30, the user: "google tts doesnt sync up with the text") a network voice doesn't speed up in step with the
+  // speed set: Google US English reading the same sentences at 0.8, 1 and 1.4 took 1.31, 1 and 0.58 times as long, about
+  // rate^1.21 below 1 and rate^1.61 above (the text lagged half a second at 1.4 and ran ahead at 0.8). Its pace starts
+  // there, and what it learns is kept apart from the old guesses (#ms3)
+  const netSpeed = (r) => (r >= 1 ? Math.pow(r, 1.61) : Math.pow(r, 1.21));
+  const paceKey = (v) => String((v && (v.voiceURI || v.name)) || "") + "@" + rate().toFixed(2) + (v && v.localService === false ? "#ms3" : "");
+  const unitsPerMs = (v) => paces[paceKey(v)] || (v && v.localService === false ? netSpeed(rate()) : 0.0046 * rate());
   function learnPace(v, units, ms) {
     if (!(ms > 1500) || !(units > 6)) return;
-    const net = v && v.localService === false, k = paceKey(v), seen = net ? Math.max(0.8 * rate(), Math.min(1.25 * rate(), units / ms)) : Math.max(0.001, Math.min(0.02, units / ms));
+    const net = v && v.localService === false, k = paceKey(v), seen = net ? Math.max(0.8 * netSpeed(rate()), Math.min(1.25 * netSpeed(rate()), units / ms)) : Math.max(0.001, Math.min(0.02, units / ms));
     // (15.93) a network voice's sentences vary about 6% in speed, one to the next, and one doesn't foretell the next:
     // its pace moves a little at a time, from the speed set (sayMs is fit in its milliseconds)
-    if (net) paces[k] = (paces[k] || rate()) * 0.85 + seen * 0.15;
+    if (net) paces[k] = (paces[k] || netSpeed(rate())) * 0.85 + seen * 0.15;
     else paces[k] = paces[k] ? paces[k] * 0.5 + seen * 0.5 : seen;
     try { localStorage.setItem("qb-voice-pace", JSON.stringify(paces)); } catch (e) {}
   }
@@ -2409,7 +2751,7 @@ const Speech = (() => {
           let units = p.c[p.t.length], ms = performance.now() - p.t0 - (heldNow() - p.h0);
           // (15.93) a network voice's sentence ends in its own sound's silence, 0.6 to 1 s after the last word (the
           // full stop's pause in a long utterance is shorter): its pace is learned from its words alone
-          if (net && /[.?!]["”’)]*\s*$/.test(p.t)) { units -= SAY.stop; ms -= 800; }
+          if (net && /[.?!]["”’)]*\s*$/.test(p.t)) { units -= SAY.stop; ms -= 800 / netSpeed(rate()); }
           learnPace(v, units, ms);
         }
         onPos(at(p.at + p.t.length));
@@ -3104,17 +3446,23 @@ function saveScreenScroll() {
   });
   _scrollState.set(cur.id, map);
 }
-function restoreScreenScroll(screen) {
+// (15.169) only what was scrolled is looked for (reading every element's height laid out a whole page that was about to
+// be drawn anew: Sets' 700 rows held the click 550 ms), and a page opened anew (not Back) takes it after it's built
+function restoreScreenScroll(screen, now = true) {
   if (!screen || !screen.id) return;
   const map = _scrollState.get(screen.id);
-  if (!map) return;
+  const keys = map ? Object.keys(map) : [];
+  if (!keys.length) return;
   const apply = () => {
-    _scrollables(screen).forEach((el) => {
-      const k = _scrollKey(screen, el);
-      if (k && map[k] != null) el.scrollTop = map[k];
-    });
+    const pos = [];
+    for (const k of keys) {
+      if (k === ":root") screen.scrollTop = map[k];
+      else if (k[0] === "#") { let el = null; try { el = screen.querySelector("#" + CSS.escape(k.slice(1))); } catch (e) {} if (el) el.scrollTop = map[k]; }
+      else pos.push(k);
+    }
+    if (pos.length) _scrollables(screen).forEach((el) => { const k = _scrollKey(screen, el); if (k && pos.includes(k)) el.scrollTop = map[k]; });
   };
-  apply();
+  if (now) apply();
   requestAnimationFrame(apply); // again after layout settles
 }
 
@@ -3139,7 +3487,7 @@ function resetEndedPracticeView() {
   const sc = $("#session-counter"); if (sc) sc.textContent = "0";
   updateSessionStats();
   renderHistoryPanel();
-  const sb = $("#btn-start-session"); if (sb) sb.innerHTML = keyLabelHtml("start-skip", "Start Session");
+  const sb = $("#btn-start-session"); if (sb) sb.innerHTML = keyLabelHtml("start-skip", "Start session");
   updateLiveStats();
 }
 
@@ -3152,6 +3500,7 @@ function buildScreen(name) {
   else if (name === "settings") initSettings();
   else if (name === "player") loadPlayer();
   else if (name === "trials") renderTrialsPage();
+  else if (name === "games") window.QBPlay?.render();
   else if (name === "extensions") window.QB?.renderScreen();
   else if (name === "friends") renderFriends();
   else if (name === "leaderboards") renderLeaderboards();
@@ -3255,12 +3604,12 @@ function showScreen(name, opts) {
     renderGreeting();
     ensureHomeBg();
     streakNow().then(renderStreak).catch(() => {});   // the day streak, with whatever was just practiced
-    setTimeout(() => { if (document.querySelector("#title-screen.active")) preloadLeaderboards(); }, 1200);   // so Leaderboards opens at once
+    afterFirstScreen(() => setTimeout(() => { if (document.querySelector("#title-screen.active")) preloadLeaderboards(); }, 1200));   // so Leaderboards opens at once
   }
   updateTopbar();
   aheadNewPage();   // (15.164) what this page opens, fetched before it's clicked
   qbEmit("screen:change", { name, back });
-  if (screen) restoreScreenScroll(screen);
+  if (screen) restoreScreenScroll(screen, back);
 }
 
 // Opening a screen with the settings bar always starts with every collapsible
@@ -3303,7 +3652,7 @@ function toggleHotkeySheet() {
     .join("");
   el.innerHTML =
     `<div class="hotkey-sheet-box">
-      <div class="hotkey-sheet-title">Keyboard shortcuts</div>
+      <div class="hotkey-sheet-title">Keyboard Shortcuts</div>
       ${rows}
       <div class="hk-row"><span>Show this sheet</span><kbd>?</kbd></div>
     </div>`;
@@ -3507,6 +3856,8 @@ function toggleScheme() {
   lsSet("qb-scheme", uiScheme() === "light" ? "dark" : "light");
   applyTheme();
   applyDefaultAppearance();
+  // (15.165) Christmas: the lights blink and the bells ring
+  if (document.documentElement.classList.contains("xm") && typeof xmSwitchFx === "function") xmSwitchFx();
 }
 // Focus rings follow the keyboard: Tab turns them on, a click or tap turns them off (ui.css html.kb-nav), so a
 // window that focuses its button as it opens from a click doesn't show one.
@@ -3669,7 +4020,7 @@ async function refreshReviewBadge() {
     _reviewItems = due.items || (due.ids || []).map((id) => ({ id, type: "tossup", ageMs: 0 }));
     const n = _reviewItems.length;
     const c = document.getElementById("review-count"); if (c) c.textContent = n ? String(n) : "";
-    clearTimeout(refreshReviewBadge._pre); refreshReviewBadge._pre = setTimeout(() => preloadReview(_reviewItems.slice(0, 24)), 3000);
+    clearTimeout(refreshReviewBadge._pre); refreshReviewBadge._pre = setTimeout(() => afterFirstScreen(() => preloadReview(_reviewItems.slice(0, 24))), 3000);
   } catch {}
 }
 
@@ -3715,7 +4066,7 @@ function openReviewMenu(items) {
       <aside class="rv-side" aria-label="Matching questions">
         <div class="rv-total"><b class="num" id="rv-total-n">0</b><span id="rv-matchcount"></span></div>
         <div class="rv-split num" id="rv-split"></div>
-        <div class="eyebrow rv-side-h">By category</div>
+        <div class="eyebrow rv-side-h">By Category</div>
         <div class="rv-bars" id="rv-bars"></div>
       </aside>
       </div>
@@ -3864,7 +4215,7 @@ async function openReviewViewer(items) {
   el.innerHTML = `
     <div class="review-viewer-box">
       <div class="review-viewer-head">
-        <span class="hotkey-sheet-title" style="margin:0">Review questions</span>
+        <span class="hotkey-sheet-title" style="margin:0">Review Questions</span>
         <span style="display:flex;gap:6px">
           <button class="btn btn-sm btn-ghost" id="rv-collapse">Collapse all</button>
           <button class="btn btn-sm btn-ghost" id="rv-expand">Expand all</button>
@@ -3876,7 +4227,7 @@ async function openReviewViewer(items) {
         <button type="button" id="rv-fcat-btn"></button>
         <input type="text" id="rv-vsearch" class="mode-input" placeholder="Search answer / text" autocomplete="off">
       </div>
-      <div class="review-viewer-list"><div class="text-muted" style="padding:12px">Loading…</div></div>
+      <div class="review-viewer-list"><div style="padding:12px">${SKEL.rows(6)}</div></div>
     </div>`;
   el.addEventListener("click", (ev) => { if (ev.target === el) animateRemove(el); });
   document.body.appendChild(el);
@@ -3971,7 +4322,7 @@ function practiceKindOf(name) {
   return { "practice-review": "review", "practice-trial": "trial", "practice-list": "list", "practice-starred": "starred", "practice-plugin": "plugin" }[name] || null;
 }
 function isPracticePage(name) { const k = practiceKindOf(name); return !!k && k !== "own"; }
-const PRACTICE_TITLES = { review: "Review", trial: "Trial", list: "Question list", starred: "Starred tossups", plugin: "Practice" };
+const PRACTICE_TITLES = { review: "Review", trial: "Trial", list: "Question List", starred: "Starred Tossups", plugin: "Practice" };
 function isListPage() { return ["review", "list", "starred"].includes(state.practiceKind) || (state.practiceKind === "plugin" && !!pageRules().ids); }
 function trialNow() { try { return _trial; } catch (e) { return null; } }   // (safe before _trial exists)
 // what a session is made of: parked and brought back together
@@ -4021,7 +4372,7 @@ function freeReader() {
   clearPrefetch();
   resetQuestionUI();
   const sc = $("#session-counter"); if (sc) sc.textContent = "0";
-  const sb = $("#btn-start-session"); if (sb) sb.innerHTML = keyLabelHtml("start-skip", "Start Session");
+  const sb = $("#btn-start-session"); if (sb) sb.innerHTML = keyLabelHtml("start-skip", "Start session");
   updateSessionStats(); renderHistoryPanel(); updateLiveStats(); syncDrawerStart();
 }
 function parkOwnSession() {
@@ -4075,7 +4426,7 @@ function enterPracticeKind(kind, fresh) {
 // A running trial is never left without asking (it ends, with the XP so far): true = asked, go() runs on Leave
 function leaveTrialFirst(go) {
   if (state.practiceKind !== "trial" || !trialRunning()) return false;
-  confirmDialog(trialLq(trialNow()) ? "Leave the quiz?" : "Leave the trial? You keep the XP you've earned.", () => { endSpecialPractice(); go(); }, { yes: "Leave" });
+  confirmDialog(trialLq(trialNow()) ? "Leave the quiz?" : "Leave the trial? You keep the XP you've earned.", () => { endSpecialPractice(); go(); }, { yes: "Leave", no: trialLq(trialNow()) ? "Continue quiz" : "Continue trial" });
   return true;
 }
 // back to a trial that's still going (the Trials page's Continue)
@@ -4338,7 +4689,12 @@ let _catLoadGen = 0;
 function fetchCatTree(type) {
   const t = type === "bonuses" ? "bonuses" : "tossups";
   if (!_catTreeCache[t]) {
-    _catTreeCache[t] = API.get("/api/category-tree?type=" + t).then((d) => {
+    // (15.169) the website keeps the tree (the same for everyone, 380 KB) by the database's build (KeepBig): a visit
+    // after the first has it in a few ms, not a round trip and a download later
+    const kk = BOOT_DB_BUILT ? "tree:" + t + ":" + BOOT_DB_BUILT : "";
+    const net = () => API.get("/api/category-tree?type=" + t).then((d) => { if (kk && d && Array.isArray(d.tree) && d.tree.length) KeepBig.set(kk, copyKept(d), "tree:" + t + ":"); return d; });
+    const got = kk ? KeepBig.get(kk).then((k) => (k && k.d && Array.isArray(k.d.tree) && k.d.tree.length ? k.d : net()), net) : net();
+    _catTreeCache[t] = got.then((d) => {
       const roots = (d && d.tree) || [];
       const byId = new Map(), byPath = new Map();
       const walk = (n, parent) => {
@@ -4609,7 +4965,7 @@ async function loadCategories(type, opts = {}) {
   if (!container) return;
   const gen = ++_catLoadGen;
   const epoch = _panelEpoch;
-  if (!container.querySelector(".cat-node")) container.innerHTML = '<div class="text-muted" style="padding:8px">Loading categories...</div>';
+  if (!container.querySelector(".cat-node")) container.innerHTML = '<div style="padding:8px">' + SKEL.tree(10) + '</div>';
   let tree;
   try { tree = await fetchCatTree(type); }
   catch (e) {
@@ -5289,7 +5645,7 @@ function CatPicker(model) {
   function render() {
     const h = host(); if (!h) return;
     v.tree = model.tree();
-    if (!v.tree || !v.tree.roots.length) { h.innerHTML = '<div class="cp-empty">' + (v.tree ? "No categories" : "Loading categories\u2026") + "</div>"; return; }
+    if (!v.tree || !v.tree.roots.length) { h.innerHTML = v.tree ? '<div class="cp-empty">No categories</div>' : SKEL.tree(12); return; }
     if (v.focus >= v.tree.roots.length) v.focus = 0;
     // keep scroll + find focus across the rebuild
     const sc = h.querySelector(".cp-scroll"), lf = h.querySelector(".cp-left");
@@ -6453,7 +6809,7 @@ function endSession() {
   if (state.revealTimer) { cancelAnimationFrame(state.revealTimer); state.revealTimer = null; }
   Speech.stop();
   readAloudOff();   // (15.100) on again by hand for the next session
-  $("#btn-start-session").innerHTML = keyLabelHtml("start-skip", "Start Session");
+  $("#btn-start-session").innerHTML = keyLabelHtml("start-skip", "Start session");
   resetQuestionUI();
   updateLiveStats();
   syncDrawerStart();
@@ -6690,8 +7046,10 @@ function markSeen(q, mode) {
 // plugin-filtered questions are re-checked at serve time, so a stale entry can
 // never be served.
 const _PREFETCH_TARGET = IS_WEB ? 100 : 24;  // in hand + on the way: a held-down N can't drain it
-const _PREFETCH_BATCH = IS_WEB ? 12 : 8;     // questions per request
-const _PREFETCH_REQS = IS_WEB ? 8 : 3;       // requests in flight at most
+// (15.169) the website: four of 24, side by side (they were eight of 12, which the browser sent one round trip apart:
+// the same address twice waited on its cache, fixed in API.get)
+const _PREFETCH_BATCH = IS_WEB ? 24 : 8;     // questions per request
+const _PREFETCH_REQS = IS_WEB ? 4 : 3;       // requests in flight at most
 const _prefetch = { tossups: [], bonuses: [], gen: 0, pump: null, waiters: [] };
 // (15.79) keepSame: the queue is kept when what it was fetched for is still what's asked. Opening Tossups (setMode)
 // emptied the one the home page had filled. Every other caller is a change of Setup and empties it, as before
@@ -6841,6 +7199,9 @@ function refillPrefetch(force) {
 // Review / list modes serve questions by id: the next few load while you play.
 const _byId = new Map();   // "tossups:<id>" → Promise<{tossup}|{bonus}|null>
 function _questionById(kind, id) {
+  // (15.167) a quest chapter's own tossups (play.js): judged in the page, never recorded as practice
+  const cq = window.QBPlay && window.QBPlay.customQ ? window.QBPlay.customQ(kind, id) : null;
+  if (cq) return Promise.resolve(cq);
   const k = kind + ":" + id;
   let p = _byId.get(k);
   if (!p) {
@@ -7081,7 +7442,7 @@ function restoreTossupDisplay() {
 
 function switchPracticeType(type, label) {
   state.mode = type;
-  $("#practice-title").textContent = type === "bonuses" ? (state._practiceBase === "tossups" ? "Tossups \u00b7 bonus" : "Bonuses") : "Tossups";
+  $("#practice-title").textContent = type === "bonuses" ? (state._practiceBase === "tossups" ? "Tossups \u00b7 Bonus" : "Bonuses") : "Tossups";
   const bonusArea = $("#bonus-parts-area");
   const questionArea = $("#question-area");
   if (type === "bonuses") {
@@ -7160,7 +7521,11 @@ function renderQuestion(question) {
   // a new question starts at the top, without the room a long one before it added (followReading)
   const qa = document.getElementById("question-area");
   if (qa) { qa.style.minHeight = ""; qa._followKey = null; }
-  if (matchMedia("(max-width: 760px)").matches) { const sc = document.getElementById("practice-screen"); if (sc) sc.scrollTop = 0; }
+  // (15.170) on a computer too: a long question read to the bottom of a short window left the next one's start above
+  // the view, where the skipped one had got to. Every box it scrolls in goes back to the top at once (a smooth
+  // scroll still on its way stops)
+  followReading._target = null;
+  for (let sc = qa && qa.parentElement; sc && sc !== document.body; sc = sc.parentElement) if (sc.scrollTop > 0) sc.scrollTo({ top: 0, behavior: "instant" });
 
   if (isTossup) {
     renderTossup(question);
@@ -7572,7 +7937,7 @@ function startBonusPart(idx) {
   const startTimer = () => {
     if (state.currentQuestion !== q || (state._bonusDone || [])[idx]) return;
     const t = state.settings.bonusTimer;
-    if (t > 0) startEventTimer(t, "Part " + bonusPartLetter(idx), () => bonusPartTimeUp(idx));
+    if (t > 0) startEventTimer(t, "Part " + bonusPartLetter(idx), () => bonusPartTimeUp(idx), $(`#bonus-input-${idx}`)?.closest(".bonus-input") || $(`#bonus-input-${idx}`));
   };
   readBonusText(textEl, (state._bonusPartTexts || [])[idx] != null ? state._bonusPartTexts[idx] : (textEl ? textEl.textContent : ""), () => { startTimer(); if (state.currentQuestion === q) warmBonusPart(idx + 1); });
 }
@@ -7665,7 +8030,7 @@ function promptBonusPart(idx, firstAnswer, r) {
   setTimeout(() => inp.focus(), 30);
   stopEventTimer();
   const t = state.settings.bonusTimer;
-  if (t > 0) startEventTimer(t, "Part " + bonusPartLetter(idx), () => bonusPartTimeUp(idx));
+  if (t > 0) startEventTimer(t, "Part " + bonusPartLetter(idx), () => bonusPartTimeUp(idx), $(`#bonus-input-${idx}`)?.closest(".bonus-input") || $(`#bonus-input-${idx}`));
   qbEmit("answer:prompt", { type: "bonus", part: idx, input: inp, ask });   // (15.75) Voice Answers listens again
 }
 
@@ -8229,9 +8594,12 @@ function _eventTimerTick() {
     if (cb) cb();
   }
 }
-function startEventTimer(seconds, label, onExpire) {
+// host: where it shows (round 6; the user: "put timer under answer box so it doesnt jump around to much"): a bonus part's
+// timer sits right under that part's answer box; others at the foot of the question
+function startEventTimer(seconds, label, onExpire, host) {
   stopEventTimer();
   if (!seconds || seconds <= 0) return;
+  _eventTimer.host = host || null;
   _eventTimer.total = seconds;
   _eventTimer.end = Date.now() + seconds * 1000;
   _eventTimer.onExpire = onExpire || null;
@@ -8270,6 +8638,8 @@ function renderEventTimer(label) {
     el.innerHTML = '<span class="event-timer-label"></span><div class="event-timer-track"><div class="event-timer-fill"></div></div><span class="event-timer-num"></span>';
     ($("#question-area") || document.body).appendChild(el);
   }
+  const host = _eventTimer.host && _eventTimer.host.isConnected ? _eventTimer.host : null;
+  if (host) { if (host.nextElementSibling !== el) host.insertAdjacentElement("afterend", el); el.classList.add("under-box"); }
   const remaining = Math.max(0, (_eventTimer.end - Date.now()) / 1000);
   const pct = _eventTimer.total > 0 ? Math.max(0, Math.min(100, (remaining / _eventTimer.total) * 100)) : 0;
   el.querySelector(".event-timer-fill").style.width = pct + "%";
@@ -8370,6 +8740,7 @@ async function hostJudgeLine(answerline, sanitized, answer, o) {
 // id the server answers again from memory instead of recording twice. A later override of
 // the same answer waits for it (state._recordP).
 function recordInBackground(path, body) {
+  if (body && window.QBPlay && window.QBPlay.isCustom && window.QBPlay.isCustom(body.questionId)) return Promise.resolve(null);   // (15.167) a quest's own tossup
   const rid = Math.random().toString(36).slice(2) + Date.now().toString(36);
   const p = (async () => {
     for (let i = 0; i < 5; i++) {
@@ -8621,6 +8992,7 @@ function displayTossupResult(result, userAnswer) {
 
   renderResultPanels({ type: "tossup", result, question: state.currentQuestion, userAnswer });
   qbEmit("answer:result", { type: "tossup", result, userAnswer });
+  try { window.QBPlay && window.QBPlay.questsAfterAnswer && window.QBPlay.questsAfterAnswer(); } catch (e) {}   // (round 6) a quest met pops up
 
   achNoteResult({ type: "tossup", q: state.currentQuestion, points: result.points || 0, correct: !!result.correct, isPower: !!result.isPower });
   if (_trial && !_trial.done && state.currentQuestion && state.currentQuestion.id === _trial.servedId) trialOnResult(result);
@@ -8646,6 +9018,13 @@ function setStarredLocal(qId, type, on) {
   if (on) state.starredIds.add(k); else state.starredIds.delete(k);
 }
 async function loadStarredIds() {
+  // (15.169) the page brought the ids (server.js bootScript): the lists themselves carry every starred question
+  if (BOOT && Array.isArray(BOOT.starredIds)) {
+    state.starredIds = new Set(BOOT.starredIds.filter((x) => Array.isArray(x)).map(([t, id]) => (t === "b" ? "bonus:" : "tossup:") + id));
+    BOOT.starredIds = null;
+    renderHistoryPanel();
+    return;
+  }
   try {
     const [t, b] = await Promise.all([API.get("/api/starred?type=tossup"), API.get("/api/starred?type=bonus")]);
     const set = new Set();
@@ -9320,7 +9699,7 @@ function openSaveMenu(question, type, anchor) {
 // Any question, wherever it shows (the practice question's flag, every + menu, right-click, a room's answer):
 // a reason and an optional note go to the site's admins (POST /api/reports, web/reports.mjs; the app forwards
 // it as the signed-in account). Signed out, it goes in as a guest. The admins see it on Site stats > Reports.
-const REPORT_REASONS = [["category", "Wrong Category/Tags"], ["info", "Wrong Info"], ["missing", "Missing Info"], ["answer", "Wrong Answer"], ["typo", "Answer Typo"], ["judged", "Misjudged Answer"]];
+const REPORT_REASONS = [["category", "Wrong category or tags"], ["info", "Wrong info"], ["missing", "Missing info"], ["answer", "Wrong answer"], ["typo", "Answer typo"], ["judged", "Misjudged answer"]];
 // "2012 BDAT II", not "2012 2012 BDAT II" (most set names start with their year)
 const yearAndSet = (year, name) => { name = String(name || "").trim(); return year && !name.startsWith(String(year)) ? (year + " " + name).trim() : name || (year ? String(year) : ""); };
 // What you answered, when the question being reported is the one on screen and you've answered it (15.19): it goes
@@ -9349,7 +9728,7 @@ function openReportDialog(question, type) {
   const where = [type === "bonus" ? "Bonus" : "Tossup", question.category_path || [question.category, question.subcategory].filter(Boolean).join(" > "),
     yearAndSet(question.set_year, question.set_name)].filter(Boolean).join(" · ");
   el.innerHTML = `<form class="confirm-box report-box" tabindex="-1" novalidate>
-    <div class="confirm-title" id="rp-title">Report this question</div>
+    <div class="confirm-title" id="rp-title">Report This Question</div>
     ${where ? `<p class="report-where">${escapeHtml(where)}</p>` : ""}
     <div class="report-reasons" role="radiogroup" aria-label="What's wrong">${REPORT_REASONS.map(([k, l]) =>
       `<button type="button" class="report-reason" role="radio" aria-checked="false" data-reason="${k}">${escapeHtml(l)}</button>`).join("")}</div>
@@ -9393,7 +9772,7 @@ function openReportDialog(question, type) {
       return;
     }
     const box = el.querySelector(".report-box");
-    box.innerHTML = `<div class="report-sent">${ic("check", 22)}</div><div class="confirm-title">Report sent</div><div class="confirm-msg">Thanks. An admin will take a look.</div>
+    box.innerHTML = `<div class="report-sent">${ic("check", 22)}</div><div class="confirm-title">Report Sent</div><div class="confirm-msg">Thanks. An admin will take a look.</div>
       <div class="confirm-actions"><button type="button" class="btn btn-primary" id="rp-ok">OK</button></div>`;
     const ok = box.querySelector("#rp-ok"); ok.onclick = close; ok.focus();
   });
@@ -9447,7 +9826,7 @@ function openItemReviewViewer() {
   el.innerHTML = `
     <div class="review-viewer-box">
       <div class="review-viewer-head">
-        <span class="hotkey-sheet-title" style="margin:0">SAVED FOR REVIEW (${list.length})</span>
+        <span class="hotkey-sheet-title" style="margin:0">Saved for Review (${list.length})</span>
         <span style="display:flex;gap:6px">
           ${list.length && (window.QB?.getActivePages?.() || []).some((p) => p.id === "flashcards::cards") ? '<button class="btn btn-sm btn-primary" id="ir-flash">Review as flashcards</button>' : ""}
           ${list.length ? '<button class="btn btn-sm btn-ghost" id="ir-clear">Clear all</button>' : ""}
@@ -9467,10 +9846,23 @@ function openItemReviewViewer() {
 }
 
 function reviewDueUrl() {
+  bootHintsSave();
   return "/api/review/due?negs=" + (state.settings.reviewNegs ? 1 : 0) +
     "&unanswered=" + (state.settings.reviewUnans ? 1 : 0) +
     "&wrongEnd=" + (state.settings.reviewWrongEnd ? 1 : 0) +
     (reviewRemovePower() && !reviewRemoveAfter() ? "&power=1" : "");
+}
+// (15.169) the website: what two of the page's first asks carry (the clock for the streak, Review's switches for its
+// count), kept in a cookie so the next page can bring their answers (server.js bootHints)
+function bootHintsSave() {
+  if (!IS_WEB) return;
+  try {
+    const v = (-new Date().getTimezoneOffset()) + "~" + myZone() + "~" + (state.settings.reviewNegs ? 1 : 0) + (state.settings.reviewUnans ? 1 : 0) +
+      (state.settings.reviewWrongEnd ? 1 : 0) + (reviewRemovePower() && !reviewRemoveAfter() ? 1 : 0);
+    if (bootHintsSave.v === v) return;
+    bootHintsSave.v = v;
+    document.cookie = "qbh=" + encodeURIComponent(v) + "; Path=/; Max-Age=31536000; SameSite=Lax" + (location.protocol === "https:" ? "; Secure" : "");
+  } catch (e) {}
 }
 
 const PRON_ACRONYMS = new Set(["USA", "USSR", "NATO", "DNA", "RNA", "UN", "US", "UK", "EU", "TV", "FBI", "CIA", "NASA", "WWI", "WWII", "NBA", "NFL", "MLB", "NHL", "NCAA", "GDP", "AIDS", "HIV", "BC", "AD", "BCE", "CE", "II", "III", "IV", "VI", "VII", "VIII", "IX", "XI", "MVP", "CEO", "PhD", "JFK", "FDR", "POW", "AI", "IQ", "OK"]);
@@ -9926,7 +10318,7 @@ function bonusResultMax(result) {
 }
 function bonusAllCorrect(result) { const { n } = bonusResultMax(result); return (result.partsCorrect || 0) >= n && n > 0; }
 function bonusBannerClass(result) { return bonusAllCorrect(result) ? "power" : result.totalPoints > 0 ? "correct" : "incorrect"; }
-function bonusBannerText(result) { const { n, max } = bonusResultMax(result); return `BONUS: ${result.totalPoints}/${max} pts (${result.partsCorrect}/${n})`; }
+function bonusBannerText(result) { const { n, max } = bonusResultMax(result); return `Bonus ${result.totalPoints}/${max} pts (${result.partsCorrect}/${n})`; }
 function displayBonusResult(result, userAnswers) {
   const banner = $("#result-banner");
   const answerDiv = $("#result-answer");
@@ -9958,6 +10350,7 @@ function displayBonusResult(result, userAnswers) {
 
   renderResultPanels({ type: "bonus", result, question: state.currentQuestion, userAnswers });
   qbEmit("bonus:result", { result, userAnswers });
+  try { window.QBPlay && window.QBPlay.questsAfterAnswer && window.QBPlay.questsAfterAnswer(); } catch (e) {}
 
   achNoteResult({ type: "bonus", q: state.currentQuestion, points: result.totalPoints || 0, correct: bonusAllCorrect(result) });
 
@@ -10381,7 +10774,7 @@ function openHistoryOverlay(opts) {
   el.innerHTML = `
     <div class="review-viewer-box">
       <div class="review-viewer-head">
-        <span class="hotkey-sheet-title" style="margin:0">${escapeHtml((o && o.title) || "Session history")} (${src.length})</span>
+        <span class="hotkey-sheet-title" style="margin:0">${escapeHtml((o && o.title) || "Session History")} (${src.length})</span>
         <span style="display:flex;gap:6px">
           <button class="btn btn-sm btn-ghost" id="btn-history-export"${src.length ? "" : " disabled"}>Export</button>
           <button class="btn btn-sm btn-ghost" id="btn-history-compact">Compact all</button>
@@ -10444,6 +10837,7 @@ $("#btn-friends-home")?.addEventListener("click", goBack);
 $("#btn-leaderboards-home")?.addEventListener("click", goBack);
 $("#btn-store-home")?.addEventListener("click", goBack);
 $("#btn-streaks-home")?.addEventListener("click", goBack);
+$("#btn-games-home")?.addEventListener("click", goBack);
 $("#btn-trials-home")?.addEventListener("click", goBack);
 $("#btn-admin-home")?.addEventListener("click", goBack);
 ["#btn-clubs-home", "#btn-dx-home", "#btn-irl-home", "#btn-report-home", "#btn-link-home"].forEach((id) => $(id)?.addEventListener("click", goBack));
@@ -10573,7 +10967,7 @@ function chartFrame(ctx, W, H, t, opts, yMin, yMax, fmt) {
   if (opts.title) {
     ctx.fillStyle = t.sec; ctx.font = "600 11px " + t.font;
     ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
-    ctx.fillText(opts.title.toUpperCase(), pad.left, 17);
+    ctx.fillText(opts.title, pad.left, 17);
   }
   // round steps (1, 2, 2.5 or 5 × a power of ten), at most six: the axis read −5.0, 1.3, 7.5, 13.8, 20.0
   let step = 1, n = 4;
@@ -10727,12 +11121,12 @@ function drawDiffCelerity(canvas, stats) {
   const all = ["power", "early", "mid", "late", "end"].reduce((acc, z) => acc.concat(stats.celerityDistribution?.[z] || []), []);
   const byD = {}; all.forEach((e) => { if (shownDiff(e.difficulty)) (byD[e.difficulty] = byD[e.difficulty] || []).push(1 - (e.celerity || 0)); });   // (15.81) what was left, as practice says
   const bars = diffKeysOf(byD).map((k) => ({ label: k, value: (byD[k].reduce((s, x) => s + x, 0) / byD[k].length) * 100, color: t.accent }));
-  barChart(canvas, bars, { title: "Avg Celerity by Difficulty", fmt: (v) => Math.round(v) + "%", yMax: 100, empty: "No celerity data yet" });
+  barChart(canvas, bars, { title: "Celerity by Difficulty", fmt: (v) => Math.round(v) + "%", yMax: 100, empty: "No celerity data yet" });
 }
 function drawDiffBonus(canvas, stats) {
   const t = chartTheme();
   const bars = diffKeysOf(stats.byDifficulty).map((k) => { const d = stats.byDifficulty[k]; return d.bonusesAttempted > 0 ? { label: k, value: d.bonusPoints / d.bonusesAttempted, color: t.yellow } : null; }).filter(Boolean);
-  barChart(canvas, bars, { title: "Bonus Conversion by Difficulty", fmt: (v) => v.toFixed(1), yMax: 30, empty: "No bonus data yet" });
+  barChart(canvas, bars, { title: "PPB by Difficulty", fmt: (v) => v.toFixed(1), yMax: 30, empty: "No bonus data yet" });
 }
 
 // Session Breakdown difficulty: square toggles, none ticked = every difficulty.
@@ -10869,7 +11263,7 @@ function drawPointsPerTU(canvas, breakdown) {
   windowedChart(canvas, all, (slice) => {
     const lab = sessionLabels(slice);
     const bars = slice.map((s, i) => ({ label: lab[i], value: Math.round(s.pointsPerTU * 10) / 10, color: s.pointsPerTU >= 0 ? t.green : t.red }));
-    barChart(canvas, bars, { title: "Points per Tossup (by session)", fmt: (v) => v.toFixed(1), empty: "No tossup sessions yet" });
+    barChart(canvas, bars, { title: "Points per Tossup (by Session)", fmt: (v) => v.toFixed(1), empty: "No tossup sessions yet" });
   });
 }
 function drawRatesGraph(canvas, breakdown) {
@@ -10878,7 +11272,7 @@ function drawRatesGraph(canvas, breakdown) {
   windowedChart(canvas, all, (slice) => {
     const lab = sessionLabels(slice);
     const groups = slice.map((s, i) => ({ label: lab[i], segments: [ { value: Math.round(s.powerRate * 100), color: t.accent }, { value: Math.round(s.negRate * 100), color: t.red } ] }));
-    stackedChart(canvas, groups, { title: "Power vs Neg Rate (by session)", yMax: 100, empty: "No tossup sessions yet", legend: [ { label: "Power %", color: t.accent }, { label: "Neg %", color: t.red } ] });
+    stackedChart(canvas, groups, { title: "Power vs Neg Rate (by Session)", yMax: 100, empty: "No tossup sessions yet", legend: [ { label: "Power %", color: t.accent }, { label: "Neg %", color: t.red } ] });
   });
 }
 function drawCelerityDetail(canvas, breakdown) {
@@ -10993,7 +11387,9 @@ async function warmReads() {
     }
   } finally { _warming = false; }
 }
-setTimeout(() => warmReads(), 900);
+afterFirstScreen(() => setTimeout(() => warmReads(), 900));   // (15.169) the website: after the first screen
+// (15.169) the Store's list this browser kept (IndexedDB, a few ms, no network): ready before Plugins is opened
+if (IS_WEB) setTimeout(() => { try { window.QB?.storeKept?.(); } catch (e) {} }, 0);
 // (15.164) every 40 seconds (it skips what's fresh), so the top bar's pages are never older than they're good for
 setInterval(() => { if (!document.hidden && Date.now() - _warmedAt > 40000) warmReads(); }, 20000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && Date.now() - _warmedAt > 60000) warmReads(); });
@@ -11006,7 +11402,7 @@ async function loadStats(preserveScroll = false) {
   const container = $("#stats-container");
   const quiet = preserveScroll && !!(container && container.querySelector(".stats-section"));   // a refresh: built out of sight (stageFor)
   if (needsAccount()) { container.innerHTML = accountPanelHtml("Sign in to save your stats and see them here."); return; }
-  if (!preserveScroll) container.innerHTML = '<div class="text-muted">Loading stats...</div>';
+  if (!preserveScroll) container.innerHTML = SKEL.stats();
   // a fresh look at Statistics shows the first ten again; one fewer after a delete holds only until then (15.77)
   if (!preserveScroll) _moreShown.delete("stats:sessions");
 
@@ -11019,6 +11415,9 @@ async function loadStats(preserveScroll = false) {
     // reads come): the newer ones, waited for, so it changes once (on the kept ones first, it changed twice)
     const fresh = () => quietRedraw("stats-screen", () => loadStats(true));
     const read = (u) => (preserveScroll ? API.get(u) : API.getQuick(u, fresh));
+    // (15.169) the sessions asked for beside the numbers, not a round trip after them
+    const sessionsP = read("/api/sessions"); sessionsP.catch(() => {});
+    const bdP = sid ? null : read("/api/sessions/breakdown" + (cids.length ? "?categoryIds=" + encodeURIComponent(cids.join(",")) : "")); if (bdP) bdP.catch(() => {});
     const data = await read(statsUrl(sid));
     const stats = data.stats;
 
@@ -11037,7 +11436,7 @@ async function loadStats(preserveScroll = false) {
       return;
     }
 
-    const sessions = await read("/api/sessions");
+    const sessions = await sessionsP;
     const sessionList = sessions.sessions || [];
 
     let sessionEntries = [];
@@ -11052,7 +11451,7 @@ async function loadStats(preserveScroll = false) {
     if (sid) {
       html += `<div class="stats-session-head">
         <button class="btn btn-sm btn-ghost" id="stats-back">\u2190 All sessions</button>
-        <span class="stats-session-name">SESSION ${escapeHtml(formatSessionTitle(sid))}</span>
+        <span class="stats-session-name">Session ${escapeHtml(formatSessionTitle(sid))}</span>
       </div>`;
     }
 
@@ -11065,23 +11464,23 @@ async function loadStats(preserveScroll = false) {
         </div>
         <div class="stat-card">
           <div class="stat-card-value">${view.totalPoints}</div>
-          <div class="stat-card-label">Total Points</div>
+          <div class="stat-card-label">Points</div>
         </div>
         <div class="stat-card">
           <div class="stat-card-value">${view.totalQuestions ? view.averagePointsPerQuestion.toFixed(1) : "\u2014"}</div>
-          <div class="stat-card-label">Avg Pts/Q</div>
+          <div class="stat-card-label">Per question</div>
         </div>
         <div class="stat-card">
           <div class="stat-card-value">${view.tossupsAttempted ? (view.tossupAccuracy * 100).toFixed(1) + "%" : "\u2014"}</div>
-          <div class="stat-card-label">Tossup Accuracy</div>
+          <div class="stat-card-label">Tossup accuracy</div>
         </div>
         <div class="stat-card">
           <div class="stat-card-value">${view.bonusesAttempted ? view.bonusConversion.toFixed(1) : "\u2014"}</div>
-          <div class="stat-card-label">Bonus Conv</div>
+          <div class="stat-card-label">PPB</div>
         </div>
         <div class="stat-card">
           <div class="stat-card-value">${view.tossupsAttempted ? (view.powerRate * 100).toFixed(1) + "%" : "\u2014"}</div>
-          <div class="stat-card-label">Power Rate</div>
+          <div class="stat-card-label">Power rate</div>
         </div>
       </div>
     </div>`;
@@ -11110,7 +11509,7 @@ async function loadStats(preserveScroll = false) {
         </div>
         <div class="stat-card">
           <div class="stat-card-value">${view.tossupsCorrect ? ((view.tossupCelerity != null ? view.tossupCelerity : 1 - view.tossupAvgCelerity) * 100).toFixed(1) + "%" : "\u2014"}</div>
-          <div class="stat-card-label">Avg Celerity</div>
+          <div class="stat-card-label">Celerity</div>
         </div>
       </div>
     </div>`;
@@ -11122,11 +11521,11 @@ async function loadStats(preserveScroll = false) {
         <div class="stats-grid">
           <div class="stat-card">
             <div class="stat-card-value">${view.bonusPartsCorrect}/${view.bonusPartsTotal}</div>
-            <div class="stat-card-label">Parts Correct</div>
+            <div class="stat-card-label">Parts right</div>
           </div>
           <div class="stat-card">
             <div class="stat-card-value">${view.bonusConversion.toFixed(1)}</div>
-            <div class="stat-card-label">Points/Bonus</div>
+            <div class="stat-card-label">PPB</div>
           </div>
           ${bd ? `<div class="stat-card stat-card-dist">
             <div class="stat-card-value">${bd[30] || 0} · ${bd[20] || 0} · ${bd[10] || 0} · ${bd[0] || 0}</div>
@@ -11141,7 +11540,7 @@ async function loadStats(preserveScroll = false) {
       .sort((a, b) => (b.totalPoints / b.totalQuestions) - (a.totalPoints / a.totalQuestions));
     if (categoryData.length > 0) {
       html += `<div class="stats-section" data-coll="stats:by-category">
-        <div class="stats-section-title">By category</div>
+        <div class="stats-section-title">By Category</div>
         <table class="stats-table">
           <thead><tr>
             <th>Category</th><th>Q's</th><th>Pts</th><th>Pts/Q</th>
@@ -11191,10 +11590,10 @@ async function loadStats(preserveScroll = false) {
           "<td>" + buzzBar + "</td>" +
           '<td style="text-align:right">' + (en.points > 0 ? "+" : "") + en.points + "</td>" +
         "</tr>" +
-        '<tr class="qh-detail hidden" data-qhd="' + i + '"><td colspan="5"><div class="text-muted">Loading…</div></td></tr>';
+        '<tr class="qh-detail hidden" data-qhd="' + i + '"><td colspan="5">' + SKEL.question() + '</td></tr>';
       }).join("");
       html += '<div class="stats-section" data-coll="stats:question-history">' +
-        '<div class="stats-section-title"><span>QUESTION HISTORY (<span id="qh-count">' + sessionEntries.length + "</span>)</span></div>" +
+        '<div class="stats-section-title"><span>Question History (<span id="qh-count">' + sessionEntries.length + "</span>)</span></div>" +
         '<div class="db-toolbar" style="border:none;background:none;padding:8px 0">' +
           '<select id="qh-fres" class="db-input db-input-sm"><option value="">All results</option><option value="power">Powers</option><option value="correct">Correct</option><option value="neg">Negs</option><option value="miss">Misses</option><option value="partial">Partial bonuses</option></select>' +
           '<select id="qh-ftype" class="db-input db-input-sm"><option value="">Tossups + Bonuses</option><option value="tossup">Tossups</option><option value="bonus">Bonuses</option></select>' +
@@ -11214,7 +11613,7 @@ async function loadStats(preserveScroll = false) {
       (celDist.end?.length || 0);
     if (celTotal > 0) {
       html += `<div class="stats-section" data-coll="stats:celerity">
-        <div class="stats-section-title">Celerity distribution</div>
+        <div class="stats-section-title">Celerity Distribution</div>
         <table class="stats-table">
           <thead><tr>
             <th>Zone</th><th>Count</th><th>Distribution</th>
@@ -11278,7 +11677,7 @@ async function loadStats(preserveScroll = false) {
     const diffKeys = diffKeysOf(stats.byDifficulty);
     if (diffKeys.length >= 2) {
       html += `<div class="stats-section" data-coll="stats:by-difficulty">
-        <div class="stats-section-title">By difficulty</div>
+        <div class="stats-section-title">By Difficulty</div>
         <div style="display:flex;gap:12px;flex-wrap:wrap">
           <canvas id="graph-diff-accuracy" class="chart-canvas" width="420" height="260" style="flex:1;min-width:340px;max-width:520px"></canvas>
           <canvas id="graph-diff-celerity" class="chart-canvas" width="420" height="260" style="flex:1;min-width:340px;max-width:520px"></canvas>
@@ -11288,7 +11687,7 @@ async function loadStats(preserveScroll = false) {
     }
 
     if (!sid) html += `<div class="stats-section" data-coll="stats:breakdown">
-      <div class="stats-section-title">Session breakdown
+      <div class="stats-section-title">Session Breakdown
         <div class="diff-toggles" id="graph-filter-diff" role="group" aria-label="Difficulty">${diffTogglesHtml(_bdDiffs)}</div>
       </div>
       <div style="display:flex;gap:12px;flex-wrap:wrap">
@@ -11304,7 +11703,7 @@ async function loadStats(preserveScroll = false) {
     let breakdown = [];
     if (!sid) {
       try {
-        const bd = await API.get("/api/sessions/breakdown" + (cids.length ? "?categoryIds=" + encodeURIComponent(cids.join(",")) : ""));
+        const bd = await bdP;   // (15.169) kept first too, and asked for with the rest
         breakdown = bd.breakdown || [];
       } catch {}
     }
@@ -11327,7 +11726,7 @@ async function loadStats(preserveScroll = false) {
         const sec = document.createElement("div");
         sec.className = "stats-section";
         sec.dataset.coll = "stats:plugin:" + (prov.pluginId || "") + ":" + (prov.id || "");
-        sec.innerHTML = `<div class="stats-section-title">${escapeHtml(prov.title.toUpperCase())}</div>`;
+        sec.innerHTML = `<div class="stats-section-title">${escapeHtml(prov.title)}</div>`;
         const bodyEl = document.createElement("div");
         sec.appendChild(bodyEl);
         root.appendChild(sec);
@@ -12135,7 +12534,7 @@ async function loadPlayer(quiet) {
   const container = $("#player-container");
   if (!container) return;
   if (needsAccount()) { container.innerHTML = accountPanelHtml("Sign in to earn achievements and see your profile."); return; }
-  if (!quiet) container.innerHTML = '<div class="text-muted">Loading player data...</div>';
+  if (!quiet) container.innerHTML = SKEL.player();
   // (15.86) opened on kept reads (and Trials' own), and drawn again quietly when newer ones come
   const scr = document.getElementById("player-screen"), top = quiet && scr ? scr.scrollTop : 0;
   const fresh = () => quietRedraw("player-screen", () => loadPlayer(true));
@@ -12147,8 +12546,10 @@ async function loadPlayer(quiet) {
       read("/api/sessions"),
       read("/api/answer-powers").catch(() => ({ answer_counts: {} })),
       read("/api/profiles/active").catch(() => null),
-      _trialInfo && _trialInfo.trials ? Promise.resolve(_trialInfo) : loadTrialInfo(),
+      trialInfoKept() ? Promise.resolve(_trialInfo) : loadTrialInfo(),
     ]);
+    // (15.169) the trials from an earlier visit: the server's next, and the page again if they differ
+    if (!quiet && trialInfo && trialInfo._kept) { const was = JSON.stringify(trialInfo.trials); loadTrialInfo().then((t) => { if (t && JSON.stringify(t.trials) !== was) fresh(); }).catch(() => {}); }
     if (quiet && scr) requestAnimationFrame(() => { scr.scrollTop = top; });
 
     const stats = statsData.stats || {};
@@ -12179,10 +12580,12 @@ async function loadPlayer(quiet) {
           <span class="pf-avatar" aria-hidden="true"${avatarStyle(myNeon())}>${escapeHtml((String(state.username || "").trim()[0] || "?").toUpperCase())}</span>
           <div class="pf-id">
             <div class="pf-name-row"><input type="text" class="pf-name" id="player-username-input" value="${escapeHtml(state.username)}" placeholder="Your name" maxlength="24" aria-label="Your name" spellcheck="false"></div>
-            <small class="pf-sub">${handle ? escapeHtml(handle) : Account.user ? "Signed in" : IS_WEB ? "Not signed in" : "On this computer"}</small>
-            ${trialBadgesHtml(trialInfo && trialInfo.trials, seasonBadgesHtml(apData) + achSetBadgesHtml(achData))}
+            <small class="pf-sub">${handle ? escapeHtml(handle) : Account.user ? "Signed in" : IS_WEB ? 'Not signed in <button type="button" class="pf-signin" id="pf-signin">Sign in</button>' : "On this computer"}</small>
           </div>
+          ${typeof canUseGames === "function" && canUseGames() ? '<div class="pf-level" id="pf-level" hidden></div>' : ""}
+          ${(() => { const b = trialBadgesHtml(trialInfo && trialInfo.trials, seasonBadgesHtml(apData) + achSetBadgesHtml(achData)) + achShowcaseHtml(achData); return b.trim() ? `<div class="pf-badges">${b}</div>` : ""; })()}
         </section>
+        ${typeof canUseGames === "function" && canUseGames() ? '<div class="pf-play" id="pf-play"></div>' : ""}
         <div class="pf-tiles">${tile(totalQ, "questions")}${tile(powers, "powers", "pf-pwr")}${tile(negs, "negs", "pf-neg")}${tile(sessions.length, "sessions")}</div>
         <section class="pf-ach">
           <div class="pf-ach-head"><h2 class="eyebrow">Achievements</h2><span class="pf-ach-n"><b class="num">${earnedN}</b> of ${totalN} earned</span></div>
@@ -12192,6 +12595,8 @@ async function loadPlayer(quiet) {
     `;
 
     initCollapsibles(container);
+    // (a visitor's card said Not signed in with nowhere to sign in from)
+    container.querySelector("#pf-signin")?.addEventListener("click", () => openAccount("signin"));
     container._achWired = false;
     wireBadges(container, (trialInfo && trialInfo.trials) || {}, true);
     wireSeasonCard(container);
@@ -12199,6 +12604,13 @@ async function loadPlayer(quiet) {
     achRevoke(achData, apData, (Account.user && Account.user.id ? Account.user.id + ":" : "") + profileKey);
     achBackfillDates(achData, apData, (Account.user && Account.user.id ? Account.user.id + ":" : "") + profileKey);
     window.QB?.neonField?.($("#player-username-input"), myNeon());   // a bought neon name glows here too
+    // (15.167) testers: rarity, the showcase and the level (fetched once, then the page is drawn again with them)
+    if (typeof canUseGames === "function" && canUseGames()) {
+      if (!window._achRarity && !window._achRarityP) window._achRarityP = API.get("/api/play/achievements").then((d) => { window._achRarity = (d && d.pct) || {}; window._achShowcase = (d && d.showcase) || []; if (document.querySelector("#player-screen.active")) loadPlayer(true); }).catch(() => { window._achRarity = {}; });
+      // (15.169) the level and this week's quests (they were the Games page's You tab); the presents shipped
+      if (window.QBPlay && window.QBPlay.drawYou) window.QBPlay.drawYou(document.getElementById("pf-play"));
+      xmLoadShipped(() => { if (document.querySelector("#player-screen.active")) loadPlayer(true); });
+    }
     paintProfileNeon();   // …and its colour is picked here too
 
     $("#player-username-input")?.addEventListener("input", (e) => {
@@ -12531,7 +12943,9 @@ function computeAchievementData(stats, apCounts, apClasses, apQuestions, dates) 
   const streak = computeDailyStreak(stats.questionsByDate);
   const records = Array.isArray(apQuestions) ? apQuestions : achRecordsOf(apQuestions);
   const achData = {};
+  // (round 6; the user: "remove the hidden achievements, theyre kinda dumb") no hidden ones any more
   for (const ach of ACHIEVEMENT_LIST) {
+    if (ach.hidden) continue;
     let progress = 0;
     if (ach.type === "total") progress = totalQ;
     else if (ach.type === "powers") progress = powers;
@@ -12553,8 +12967,10 @@ function computeAchievementData(stats, apCounts, apClasses, apQuestions, dates) 
       progress = achTopicProgress(ach, records);
     } else if (ach.type === "candy") {
       progress = records.filter((r) => achItemHit(ach, r)).length;
+      if (ach.ship && xmShipping()) progress = xmShipped() || 0;   // (15.169) testers ship them
     }
-    const at = dates && Number(dates[ach.id]) > 0 ? Number(dates[ach.id]) : 0;
+    let at = dates && Number(dates[ach.id]) > 0 ? Number(dates[ach.id]) : 0;
+    if (ach.ship && xmShipping()) at = progress >= ach.threshold ? at || Date.now() : 0;   // (15.169) earned by shipping, not by collecting
     achData[ach.id] = { earned: progress >= ach.threshold || at > 0, progress, at };
   }
   return achData;
@@ -12695,16 +13111,20 @@ function renderAchievementCard(ach, data) {
   const progress = (data && data.progress) || 0;
   const threshold = ach.threshold || 1;
   const pct = Math.min(100, Math.round((progress / threshold) * 100));
-  const mystery = ach.type === "cat_specific" && !earned;
-  const displayName = mystery ? "??? Mystery ???" : ach.name;
-  const displayDesc = mystery ? "Secret achievement" : (ach.desc || "");
+  const mystery = (ach.type === "cat_specific" || ach.hidden) && !earned;
+  const displayName = mystery ? (ach.hidden ? "Hidden achievement" : "??? Mystery ???") : ach.name;
+  const displayDesc = mystery ? (ach.hidden ? "Keep playing to find it" : "Secret achievement") : (achDescOf(ach) || "");
+  // (15.167) testers: how many players have it
+  const rare = window._achRarity && typeof canUseGames === "function" && canUseGames() ? window._achRarity[ach.id] : null;
+  const rareHtml = rare != null ? `<div class="ach-rare${rare < 5 ? " r-epic" : rare < 15 ? " r-rare" : ""}">${rare < 1 ? "Under 1%" : rare + "%"} of players</div>` : "";
   return `
     <button type="button" class="achievement-card ${earned ? "earned" : ""}" data-ach="${escapeHtml(String(ach.id))}" aria-label="${escapeHtml(displayName)}: details">
       ${achievementIconHTML(ach)}
       <div class="achievement-info">
         <div class="achievement-top"><span class="achievement-name">${escapeHtml(displayName)}</span>${earned ? '<span class="achievement-done">Earned</span>' : `<span class="achievement-progress num">${Math.min(progress, threshold).toLocaleString()}/${threshold.toLocaleString()}</span>`}</div>
         <div class="achievement-desc">${escapeHtml(displayDesc)}</div>
-        ${earned ? achDateHtml(data && data.at) : `<div class="achievement-bar"><div class="achievement-bar-fill" style="width:${pct}%"></div></div>`}
+        ${earned ? achDateHtml(data && data.at) : mystery && ach.hidden ? "" : `<div class="achievement-bar"><div class="achievement-bar-fill" style="width:${pct}%"></div></div>`}
+        ${rareHtml}
       </div>
     </button>`;
 }
@@ -12722,7 +13142,7 @@ const TRIAL_CATS = [["lit", "Literature", "Literature"], ["hist", "History", "Hi
   ["pop", "Pop Culture", "Pop Culture"], ["sports", "Sports", "Sports"], ["misc", "Miscellaneous", "Miscellaneous"]];
 const ROMAN = ["", "I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
 const TRIAL_LEN = 10;
-const trialCooldownMs = (level) => (level <= 1 ? 0 : level <= 3 ? 5 * 60e3 : 10 * 60e3);
+const trialCooldownMs = () => 0;   // (2026-11-30, the user: "remove all trial cooldowns"; it was 5 min for II–III, 10 for IV–X)
 const trialXp = (level, powers) => { const p = Math.max(0, Math.min(TRIAL_LEN, powers | 0)); return Math.round(p * 10 * level * (p >= 10 ? 2.5 : p >= 6 ? 1.5 : p >= 5 ? 1.25 : 1)); };
 // 15.58: subcategory trials, mastery of one branch: [key, name, category key] (index.js TRIAL_SUBS, with node ids).
 // 15.119: the large alternate subcategories too, each right after its parent, so they sit together on the Trials page.
@@ -12884,7 +13304,7 @@ let _trial = null;   // the trial being played: { key, name, level, ids, n, powe
 // { pack, title, hue, len, path, pick() → ids, onResult(q), again(), back() }
 const trialLq = (t) => (t && t.lq) || null;
 const trialLen = (t) => (trialLq(t) ? t.lq.len : trialLenOf(t.key));
-const trialTitleOf = (t) => (trialLq(t) ? t.lq.title + " quiz" : trialName(t.key, t.level) + " trial");
+const trialTitleOf = (t) => (trialLq(t) ? t.lq.title + (t.lq.label ? "" : " Quiz") : trialName(t.key, t.level) + " Trial");   // (15.167 a quest chapter is just its title)
 const trialHueOf = (t) => (trialLq(t) ? t.lq.hue : trialHue(t.key));
 function startLessonQuiz(lq) { if (!lq || typeof lq.pick !== "function") return false; prepTrial({ key: "lq:" + lq.pack, name: lq.title, level: 0, lq }); return true; }
 window.qbStartLessonQuiz = startLessonQuiz;
@@ -12930,6 +13350,7 @@ const EMB_METAL = {   // the metal's bands (light to dark, with a second shine),
   legend: { g: null, dk: "#3d1a78", hi: "#fff6c9", rib: ["#8a4ae0", "#3a1470"] },
   pumpkin: { g: ["#ffe2bd", "#ff8d2e", "#c4480a", "#ffa04a", "#5e2200"], dk: "#4a1a00", hi: "#ffd9a8", rib: ["#ff7a1a", "#6e2600"] },
   harvest: { g: ["#fff0d2", "#e4a04c", "#97561a", "#f1bf74", "#4a2808"], dk: "#3c2006", hi: "#fff3da", rib: ["#a8361e", "#5a170a"] },
+  frost: { g: ["#ffffff", "#cfeaf8", "#5b9cc4", "#e8f7ff", "#235375"], dk: "#183a54", hi: "#ffffff", rib: ["#d42a35", "#7a0e18"] },   // (15.165) Christmas
 };
 const embParts = (lv) => ({
   laurel: lv >= 2, wings: lv >= 9 ? 4 : lv >= 7 ? 3 : lv >= 5 ? 2 : lv >= 3 ? 1 : 0, star: lv >= 7 ? 2 : lv >= 4 ? 1 : 0,
@@ -13018,9 +13439,12 @@ function trialBadgesHtml(trials, extra) {
     return `<button type="button" class="tr-emb tr-stack lv${subs[top]}" data-stack="${g.ck}" style="--hue:${trialHue(g.ck)}" title="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">` +
       `<span class="tr-stack-back" aria-hidden="true">${trialEmblem(g.keys[1], subs[g.keys[1]], 46)}</span>${trialEmblem(top, subs[top], 46)}<span class="tr-stack-n num" aria-hidden="true">${n}</span></button>`;
   };
+  // (15.169) each row under a small caption with its trial XP (the XP pills inside the rows read as two more levels)
+  const cap = (t, n, sub) => `<div class="tr-set-h${sub ? " sub" : ""}"><span>${t}</span>${n ? `<span class="num">${fmtXp(n)} from trials</span>` : ""}</div>`;
+  const top = (extra || "") + keys.map((k) => emb(k, best[k], 62)).join("");
   return `<div class="tr-badge-sets">` +
-    (keys.length || extra || xp ? `<div class="tr-badges" aria-label="Category badges">${xp ? `<span class="tr-xp-pill num" title="Category trial XP">${fmtXp(xp)}</span>` : ""}${extra || ""}${keys.map((k) => emb(k, best[k], 62)).join("")}</div>` : "") +
-    (subKeys.length || subXp ? `<div class="tr-badges tr-badges-sub" aria-label="Subcategory badges">${subXp ? `<span class="tr-xp-pill num" title="Subcategory trial XP">${fmtXp(subXp)}</span>` : ""}${groups.map(stack).join("")}</div>` : "") + `</div>`;
+    (top || xp ? cap("Badges", xp) + (top ? `<div class="tr-badges" aria-label="Category badges">${top}</div>` : "") : "") +
+    (subKeys.length || subXp ? cap("Subcategory badges", subXp, true) + (subKeys.length ? `<div class="tr-badges tr-badges-sub" aria-label="Subcategory badges">${groups.map(stack).join("")}</div>` : "") : "") + `</div>`;
 }
 // a badge's details: the emblem big, when it was won, the road through the ten, and (your own) the next level
 function wireBadges(container, trials, own) {
@@ -13040,7 +13464,7 @@ function openBadgeGroup(ck, trials, own) {
   el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-labelledby", "bgr-h");
   el.innerHTML = `
     <div class="settings-modal tp-modal bgr-modal" tabindex="-1" style="--hue:${trialHue(ck)}">
-      <div class="modal-head"><h2 id="bgr-h">${escapeHtml(cat[1])} subcategories</h2><span class="spacer"></span>
+      <div class="modal-head"><h2 id="bgr-h">${escapeHtml(cat[1])} Subcategories</h2><span class="spacer"></span>
         <button type="button" class="btn btn-ghost btn-icon" id="bgr-x" aria-label="Close">${ic("x")}</button></div>
       <div class="achd-body bgr-body"><p class="bd-sub">${keys.length} ${keys.length === 1 ? "badge" : "badges"} · ${fmtXp(xp)}</p>
         <div class="bgr-grid">${keys.map((k) => `<button type="button" class="bgr-cell" data-badge="${k}" title="${escapeHtml(trialMeta(k).name)}" aria-label="${escapeHtml(trialName(k, subs[k]))} badge">${trialEmblem(k, subs[k], 56)}<span class="bgr-name">${escapeHtml(trialMeta(k).name)}</span><span class="bgr-lv">Level ${ROMAN[subs[k]]}</span></button>`).join("")}</div></div>
@@ -13163,13 +13587,25 @@ function normTrialInfo(d) {
   return { ...(d && typeof d === "object" ? d : {}), trials };
 }
 async function loadTrialInfo() {
-  try { const d = await API.get("/api/trials"); _trialInfo = normTrialInfo(d); if (d && Number(d.now)) _trialSkew = Number(d.now) - Date.now(); } catch (e) { _trialInfo = normTrialInfo(_trialInfo); }
+  try {
+    const d = await API.get("/api/trials"); _trialInfo = normTrialInfo(d); if (d && Number(d.now)) _trialSkew = Number(d.now) - Date.now();
+    if (IS_WEB && d && !d.error) Keep.set("trials", d);   // (15.169) for the next visit
+  } catch (e) { _trialInfo = normTrialInfo(_trialInfo); }
+  return _trialInfo;
+}
+// (15.169) what this window knows of the trials, else the last answer this browser had (Keep): Trials and Profile open
+// at once after a reload, then take the server's
+function trialInfoKept() {
+  if (_trialInfo && _trialInfo.trials) return _trialInfo;
+  const k = IS_WEB ? Keep.get("trials") : null;
+  if (!k || !k.d || typeof k.d !== "object") return null;
+  _trialInfo = normTrialInfo(k.d); _trialInfo._kept = true;
   return _trialInfo;
 }
 // The Trials page (15.28, the top bar's Trials): your badges and XP, and every category's card (its levels open
 // from it). It used to sit on Profile, which keeps the badges.
-async function renderTrialsPage() {
-  const c = document.getElementById("trials-container"); if (!c) return;
+async function renderTrialsPage(host) {
+  const c = host || document.getElementById("trials-container"); if (!c) return;   // (15.168) host: the Games page's Trials tab
   _screenBuilt.add("trials");
   if (needsAccount()) { c.innerHTML = accountPanelHtml("Sign in to play trials."); return; }
   const paint = (info) => {
@@ -13187,10 +13623,10 @@ async function renderTrialsPage() {
   // what this window already knows (a trial just finished updated it) at once, then the backend's if it differs
   const sig = (i) => JSON.stringify((i && i.trials) || {}) + "|" + (state.practiceKind === "trial" && trialRunning());
   let shown = null;
-  if (_trialInfo && _trialInfo.trials) { paint(_trialInfo); shown = sig(_trialInfo); }
-  else if (!c.firstElementChild) c.innerHTML = '<div class="pf-page"><div class="text-muted">Loading trials…</div></div>';
+  if (trialInfoKept()) { paint(_trialInfo); shown = sig(_trialInfo); }
+  else if (!c.firstElementChild || c.querySelector(".sk-page")) c.innerHTML = SKEL.trials();
   const info = await loadTrialInfo();
-  if (!document.getElementById("trials-screen")?.classList.contains("active")) return;
+  if (host ? !host.isConnected : !document.getElementById("trials-screen")?.classList.contains("active")) return;
   if (sig(info) !== shown) paint(info);
 }
 function wireTrials(container) {
@@ -13225,7 +13661,7 @@ function openTrialPicker(key) {
   };
   el.innerHTML = `
     <div class="settings-modal tp-modal" tabindex="-1" style="--hue:${trialHue(key)}">
-      <div class="modal-head"><h2 id="tp-h">${escapeHtml(meta.name)} trial</h2><span class="tp-xp num">${fmtXp(trialXpOf(info.trials, key))}</span><span class="spacer"></span>
+      <div class="modal-head"><h2 id="tp-h">${escapeHtml(meta.name)} Trial</h2><span class="tp-xp num">${fmtXp(trialXpOf(info.trials, key))}</span><span class="spacer"></span>
         <button type="button" class="btn btn-ghost btn-icon" id="tp-x" aria-label="Close">${ic("x")}</button></div>
       <div class="achd-body">
         <p class="tp-lead">${meta.sub ? escapeHtml(meta.catName) + " · " : ""}<b>Power all ${meta.word}</b> to pass. The first tossup you don't power ends the trial. Higher levels earn more XP.</p>
@@ -13308,7 +13744,7 @@ function syncTrialSetup() {
   const on = !!(_trial && !_trial.done), here = !!p.closest("#practice-screen");
   p.classList.toggle("trial-setup", on);
   const title = p.querySelector(".fp-title");
-  if (title && here) title.textContent = on ? trialTitleOf(_trial) : "Practice setup";
+  if (title && here) title.textContent = on ? trialTitleOf(_trial) : "Practice Setup";
   let n = p.querySelector("#trial-setup-note");
   if (!on || !_trial.pending) { n?.remove(); syncDrawerStart(); return; }   // the note is for before Start
   if (!n) { n = document.createElement("div"); n.id = "trial-setup-note"; n.className = "tr-setup-note"; const head = p.querySelector(":scope > .fp-head"); head ? head.after(n) : p.prepend(n); }
@@ -13339,17 +13775,17 @@ function paintTrialBar() {
   const res = _trial.res || [];
   const LEN = trialLen(_trial), lq = trialLq(_trial);
   const pips = Array.from({ length: LEN }, (_, i) => `<i class="${i < res.length ? (res[i] === "p" ? "on" : "miss") : i === res.length && !_trial.done && _trial.n > i ? "now" : ""}"></i>`).join("");
-  bar.innerHTML = `<span class="tb-k">${ic("award", 14)}${lq ? "Quiz" : "Trial"}</span><b class="tb-name">${escapeHtml(lq ? lq.title : trialName(_trial.key, _trial.level))}</b>` +
+  bar.innerHTML = `<span class="tb-k">${ic("award", 14)}${lq ? lq.label || "Quiz" : "Trial"}</span><b class="tb-name">${escapeHtml(lq ? lq.title : trialName(_trial.key, _trial.level))}</b>` +
     `<span class="tb-pips" aria-label="${_trial.powered} of ${LEN} powered">${pips}</span><span class="tb-n num">${_trial.powered}/${LEN}</span>` +
     `<span class="tb-xp num">${lq ? ((_trial.pts || 0) >= 0 ? "+" : "") + (_trial.pts || 0) + " pts" : "+" + fmtXp(trialXpFor(_trial.key, _trial.level, _trial.powered))}</span>` +
     // over: Result reopens its window; Done is the page's main button (and the start-skip key), not one here too
-    (_trial.done ? `<button type="button" class="btn btn-sm btn-ghost" id="tb-result">Result</button>`
+    (_trial.done ? `<button type="button" class="btn btn-sm" id="tb-result">${ic("award", 14)}Result</button>`
       : `<button type="button" class="btn btn-sm btn-ghost" id="tb-leave">Leave</button>`);
   const rb = bar.querySelector("#tb-result"), tt = _trial;
   if (rb) rb.onclick = () => { if (tt.shown && !document.getElementById("trial-done")) showTrialResult(tt, tt.shown.passed, tt.shown.why); };
   const lv = bar.querySelector("#tb-leave");
   if (lv && _trial.pending) lv.onclick = () => { closeSetupDrawer(); trialEnd("left"); };
-  else if (lv) lv.onclick = () => confirmDialog(lq ? "Leave the quiz?" : "Leave the trial? You keep the XP you've earned.", () => trialEnd("left"), { yes: "Leave" });
+  else if (lv) lv.onclick = () => confirmDialog(lq ? "Leave the quiz?" : "Leave the trial? You keep the XP you've earned.", () => trialEnd("left"), { yes: "Leave", no: lq ? "Continue quiz" : "Continue trial" });
 }
 // a finished trial's question stays on the page until Done (the bar, the page's main button, the start-skip key)
 function trialShown() { try { return !!(_trial && _trial.done); } catch (e) { return false; } }
@@ -13359,8 +13795,13 @@ function trialDismiss() {
   if (state.sessionActive) endSession();
 }
 function trialOnResult(result) {
-  const power = !!(result && result.isPower);
-  if (_trial && _trial.lq && _trial.answeredId !== _trial.servedId) _trial.pts = (_trial.pts || 0) + (Number(result && result.points) || 0);
+  let power = !!(result && result.isPower);
+  if (_trial && _trial.lq && _trial.answeredId !== _trial.servedId) {
+    _trial.pts = (_trial.pts || 0) + (Number(result && result.points) || 0);
+    // (15.167) a quest chapter (play.js): a right answer is what counts, and it hears every result
+    if (typeof _trial.lq.onAnswer === "function") { try { _trial.lq.onAnswer(result, state.currentQuestion); } catch (e) { console.error(e); } }
+    if (_trial.lq.countRight) power = !!(result && result.correct);
+  }
   trialMark(power, power ? "" : result && result.correct ? "answered after the power mark" : result && result.points < 0 ? "a neg" : "a wrong answer");
 }
 // one question done: a power goes on (the tenth passes), anything else ends the trial
@@ -13420,6 +13861,7 @@ async function trialEnd(why, quiet) {
   showTrialResult(t, passed, why);
 }
 function showTrialResult(t, passed, why) {
+  if (t && t.lq && typeof t.lq.result === "function") return t.lq.result(t, passed, why);   // (15.167) a quest chapter's own window
   if (t && t.lq) return showLessonQuizResult(t, passed, why);
   document.getElementById("trial-done")?.remove();
   const el = document.createElement("div");
@@ -13427,20 +13869,20 @@ function showTrialResult(t, passed, why) {
   el.className = "qb-overlay review-ovl ach-ovl";
   el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-labelledby", "td-h");
   const mult = trialMultText(t.key, t.powered);
-  const next = passed && t.level < 10 ? t.level + 1 : 0, again = !next && !t.waitMs;
+  const next = passed && t.level < 10 ? t.level + 1 : 0, again = true;   // (2026-11-30, the user: "add a play again button at the end of a trial even if you passed it")
   const before = t.badgeBefore || { level: 0, xp: 0 }, after = t.badgeAfter || before, upgraded = after.level > before.level;
   el.innerHTML = `
     <div class="settings-modal tp-modal td-modal" tabindex="-1" style="--hue:${trialHue(t.key)}">
       <div class="achd-body td-body">
         ${upgraded ? `<span class="td-emb">${trialEmblem(t.key, after.level, 96)}</span>` : `<span class="td-medal${passed ? " on" : ""}">${ic("award", 40)}</span>`}
-        <h2 id="td-h">${upgraded ? "Badge earned" : passed ? "Level passed" : why === "left" ? "Trial left" : "Trial over"}</h2>
+        <h2 id="td-h">${upgraded ? "Badge Earned" : passed ? "Level Passed" : why === "left" ? "Trial Left" : "Trial Over"}</h2>
         <p class="td-name">${escapeHtml(upgraded ? trialName(t.key, after.level) : trialName(t.key, t.level))}</p>
         <p class="td-xp num">+${fmtXp(t.xp)}</p>
         <p class="td-why">${passed || why === "left" || !why ? "" : "Ended on question " + (t.res || []).length + " (" + escapeHtml(why) + "). "}You powered ${t.powered} of ${trialLenOf(t.key)}${mult ? ", " + mult : ""}.${passed ? (next ? " " + escapeHtml(trialName(t.key, next)) + " is open." : " That's the top level.") : ""}</p>
         ${trialProgressHtml((_trialInfo || {}).trials, t.key, before.xp)}
         ${t.waitMs ? `<p class="td-wait">Try ${escapeHtml(trialName(t.key, t.level))} again in ${waitHtml(t.waitMs, "Ready to try " + trialName(t.key, t.level) + " again.")}</p>` : ""}
       </div>
-      <div class="modal-foot"><button type="button" class="btn" id="td-close">Close</button><span class="spacer"></span><button type="button" class="btn${next || again ? "" : " btn-primary"}" id="td-trials">${ic("award", 14)}Trials</button>${next ? `<button type="button" class="btn btn-primary" id="td-next">${ic("play", 14)}Try level ${ROMAN[next]}</button>` : again ? `<button type="button" class="btn btn-primary" id="td-again">${ic("review", 14)}Again</button>` : ""}</div>
+      <div class="modal-foot"><button type="button" class="btn" id="td-close">Close</button><span class="spacer"></span><button type="button" class="btn${next || again ? "" : " btn-primary"}" id="td-trials">${ic("award", 14)}Trials</button><button type="button" class="btn${next ? "" : " btn-primary"}" id="td-again">${ic("review", 14)}Play again</button>${next ? `<button type="button" class="btn btn-primary" id="td-next">${ic("play", 14)}Try level ${ROMAN[next]}</button>` : ""}</div>
     </div>`;
   // Close (or Esc) only shuts the window: the question and its answer stay on the page to look over, the trial bar
   // offers Result / Done. Trials, Try next and Again clear the trial first.
@@ -13473,14 +13915,19 @@ function showTrialResult(t, passed, why) {
 // page and its files). Its code, styles and lessons come from /lessons-files/ (lesson-writer/pipeline/web/make.mjs
 // builds lessons/app/), loaded the first time it opens; window.QBLessons draws it on #lessons-screen ──
 const canUseLessons = () => !!(IS_WEB && Account.user && Array.isArray(Account.user.features) && Account.user.features.includes("lessons"));
+// (15.167) the new games (play.js), for testers and admins on the website
+// (15.168: the Christmas home asks before Account exists, at startup; that threw and stopped its snow and clicks)
+const canUseGames = () => { try { return !!(IS_WEB && Account.user && Array.isArray(Account.user.features) && Account.user.features.includes("games")); } catch (e) { return false; } };
 let _lessonsLoad = null;
 function loadLessons() {
   if (window.QBLessons) return Promise.resolve(window.QBLessons);
   if (_lessonsLoad) return _lessonsLoad;
   const add = (tag, attrs) => new Promise((ok, no) => { const n = document.createElement(tag); Object.assign(n, attrs); n.onload = ok; n.onerror = () => no(new Error("couldn't load " + (attrs.src || attrs.href))); document.head.appendChild(n); });
-  _lessonsLoad = add("link", { rel: "stylesheet", href: "/lessons-files/app/lessons.css" })
-    .then(() => add("script", { src: "/lessons-files/app/models.js" }))
-    .then(() => add("script", { src: "/lessons-files/app/lessons.js" }))
+  // (15.169) the three side by side (async false: the scripts still run in order), not one round trip after another, and
+  // by their versions when the page says them (server.js lessonsVersions: the browser keeps those for good)
+  const V = (BOOT && BOOT.lessonsV) || {}, at = (f) => "/lessons-files/app/" + f + (V[f] ? "?v=" + encodeURIComponent(V[f]) : "");
+  _lessonsLoad = Promise.all([add("link", { rel: "stylesheet", href: at("lessons.css") }),
+    add("script", { src: at("models.js"), async: false }), add("script", { src: at("lessons.js"), async: false })])
     .then(() => { if (!window.QBLessons) throw new Error("no lessons"); return window.QBLessons; })
     .catch((e) => { _lessonsLoad = null; throw e; });
   return _lessonsLoad;
@@ -13497,15 +13944,27 @@ function armLessonsPreload(btn) {
   if (!btn || btn._warmArmed) return;
   btn._warmArmed = true;
   ["pointerenter", "focus", "pointerdown"].forEach((t) => btn.addEventListener(t, preloadLessons, { passive: true }));
-  setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(preloadLessons, { timeout: 4000 }) : preloadLessons()), 2500);
+  afterFirstScreen(() => setTimeout(() => (window.requestIdleCallback ? requestIdleCallback(preloadLessons, { timeout: 4000 }) : preloadLessons()), 2500));
 }
 // seg: the address after /lessons (pack, lesson, level; or "packs"; or pack, "quiz")
+// (15.167) the Games page (play.js): testers and admins on the website
+async function openGames(seg) {
+  if (!Account.known) await accountKnownP;
+  if (!canUseGames() || !window.QBPlay) { if (!document.querySelector("#title-screen.active")) goHome(); return; }
+  if (!document.querySelector("#games-screen.active")) showScreen("games");
+  window.QBPlay.open(seg || []);
+}
 async function openLessons(seg) {
   if (!Account.known) await accountKnownP;
   if (!canUseLessons()) { if (!document.querySelector("#title-screen.active")) goHome(); return; }
   if (!document.querySelector("#lessons-screen.active")) showScreen("lessons");
   const box = document.getElementById("lessons-container");
-  if (!window.QBLessons && box) box.innerHTML = loadingBarHtml("Loading the lessons…");
+  // (15.169) while its code or its index comes (once a visit; the code may be here already, read ahead): the outline of
+  // the page asked for (the search's rows, the packs' cards, a lesson's lines)
+  const s0 = String((seg || [])[0] || "");
+  if (box && (!window.QBLessons || !box.firstElementChild)) box.innerHTML = s0 === "packs" ? SKEL.cards(8) : !s0 || s0 === "lessons" || s0 === "paths"
+    ? `<div class="sk-page" aria-hidden="true"><div class="sk-row" style="border:0">${skBar("150px", "sk-btn")}<span class="spacer"></span>${skBar("min(420px, 50%)", "sk-btn sk-input")}</div>${SKEL.rows(10)}</div>`
+    : `<div class="sk-page" aria-hidden="true"><div class="sk-row" style="border:0">${skBar("40%", "sk-t sk-name")}</div>${skLines(8, 3)}<div style="height:18px"></div>${skLines(6, 5)}</div>`;
   try { const L = await loadLessons(); L.route(seg || []); }
   catch (e) { console.error(e); if (box) box.innerHTML = '<div class="db-empty">The lessons couldn\'t load. Reload the page to try again.</div>'; }
 }
@@ -13522,7 +13981,7 @@ function showLessonQuizResult(t, passed, why) {
     <div class="settings-modal tp-modal td-modal" tabindex="-1" style="--hue:${lq.hue}">
       <div class="achd-body td-body">
         <span class="td-medal${passed ? " on" : ""}">${ic("award", 40)}</span>
-        <h2 id="td-h">${passed ? "Quiz passed" : why === "left" ? "Quiz left" : "Quiz done"}</h2>
+        <h2 id="td-h">${passed ? "Quiz Passed" : why === "left" ? "Quiz Left" : "Quiz Done"}</h2>
         <p class="td-name">${escapeHtml(lq.title)}</p>
         <p class="td-xp num">${pts >= 0 ? "+" : ""}${pts} pts</p>
         <p class="td-why">${why === "left" ? "Left after " + (t.res || []).length + " of " + trialLen(t) + ". " : ""}You powered ${t.powered} of ${trialLen(t)}.${passed ? " Every clue landed." : ""}</p>
@@ -13550,7 +14009,7 @@ function showLessonQuizResult(t, passed, why) {
   try { (el.querySelector("#td-again") || el.querySelector(".td-modal")).focus({ preventScroll: true }); } catch (e) {}
 }
 
-// ── Seasonal events (14.90 Halloween, 15.29 Thanksgiving) ───────────────────────────────────────────────────
+// ── Seasonal events (14.90 Halloween, 15.29 Thanksgiving, 15.165 Christmas) ───────────────────────────────────────────────────
 // One at a time, back to back, on the windows of src/main/userData.js EVENTS. While one runs: its theme for everyone
 // (Settings → Appearance → Theme; Default sticks per device and per event), item tossups (one in eight, the same on
 // every device and in every room; the backend flags them _pumpkin) whose power collects one (Halloween's pumpkins give
@@ -13570,6 +14029,19 @@ const CANDYBAR_SVG = '<svg class="hw-candybar" viewBox="0 0 24 24" aria-hidden="
   '<rect x="4.6" y="7.6" width="14.8" height="8.8" rx="1" fill="#7b3fc9"/><rect x="7.2" y="9.6" width="9.6" height="4.8" rx=".8" fill="#ff8a24"/><path d="M9.2 12h5.6" stroke="#3b1600" stroke-width="1.1" stroke-linecap="round"/></svg>';
 const WHOLEPIE_SVG = '<svg class="ev-wholepie" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10.2" fill="#d49a52"/><circle cx="12" cy="12" r="8.6" fill="#b97c3c"/><circle cx="12" cy="12" r="7.8" fill="#f29a45"/>' +
   '<path d="M12 4.2v15.6M4.2 12h15.6M6.5 6.5l11 11M17.5 6.5l-11 11" stroke="#d07a2c" stroke-width=".6"/><circle cx="12" cy="12" r="2.4" fill="#fff4e2"/><circle cx="12.3" cy="11.6" r="1.2" fill="#fffbf4"/></svg>';
+// (15.165) Christmas: a wrapped present (the item), and for the full calendar a decorated tree with presents under it
+const PRESENT_SVG = '<svg class="ev-present" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="9.6" width="18" height="12" rx="1.6" fill="#d42a35"/><rect x="2" y="7" width="20" height="4.4" rx="1.2" fill="#ea4651"/>' +
+  '<rect x="3" y="11.4" width="18" height="1.1" fill="#9e1822" opacity=".55"/><rect x="10.4" y="7" width="3.2" height="14.6" fill="#f6c945"/>' +
+  '<path d="M12 7C10.8 4.1 7.3 2.7 6 4.5c-1 1.4.6 2.6 6 2.5zM12 7c1.2-2.9 4.7-4.3 6-2.5 1 1.4-.6 2.6-6 2.5z" fill="#f6c945" stroke="#c4901a" stroke-width=".6"/></svg>';
+const XMTREE_SVG = '<svg class="ev-xmtree" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.4 5.4 12.1h3L4.2 18h15.6l-4.2-5.9h3z" fill="#1f8a4c"/><path d="M12 3.4 8.7 7.8h6.6z" fill="#2fae62"/>' +
+  '<path d="M7.6 10.6c2.8 1.4 6 1.2 8.6-.4M6 15.4c3.8 1.7 8.4 1.5 12-.6" stroke="#f6c945" stroke-width=".8" fill="none"/><rect x="10.7" y="18" width="2.6" height="2.4" fill="#7a4a24"/>' +
+  '<path d="M12 .7l.75 1.55 1.7.22-1.25 1.17.32 1.68L12 4.5l-1.52.82.32-1.68-1.25-1.17 1.7-.22z" fill="#f6c945"/>' +
+  '<circle cx="10.1" cy="9.4" r=".95" fill="#ea4651"/><circle cx="14.1" cy="12.9" r=".95" fill="#6cc0ff"/><circle cx="9" cy="14.2" r=".95" fill="#f6c945"/><circle cx="15.6" cy="16.6" r=".95" fill="#ea4651"/>' +
+  '<rect x="2.4" y="18.5" width="5.2" height="4" rx=".5" fill="#d42a35"/><rect x="4.55" y="18.5" width=".9" height="4" fill="#f6c945"/><rect x="16.4" y="19.1" width="5" height="3.4" rx=".5" fill="#2f7fd6"/><rect x="18.45" y="19.1" width=".9" height="3.4" fill="#fff"/></svg>';
+// the logos' first "o" during Christmas: a glass bauble with its cap (cropped like the jack-o'-lantern)
+const BAUBLE_SVG = '<svg class="xm-bauble" viewBox="3.1 1 17.8 22.6" aria-hidden="true"><path d="M10.6 3.3a1.45 1.45 0 1 1 2.8 0" fill="none" stroke="#c4901a" stroke-width=".9"/><rect x="9.5" y="3.2" width="5" height="2.9" rx=".7" fill="#f6c945"/>' +
+  '<circle cx="12" cy="14.4" r="8.6" fill="#d42a35"/><path d="M3.9 13c2.6 1.7 5.4 2.5 8.1 2.5s5.5-.8 8.1-2.5" stroke="#f6c945" stroke-width="1.3" fill="none"/>' +
+  '<path d="M5.6 17.8c2 1.1 4.2 1.6 6.4 1.6s4.4-.5 6.4-1.6" stroke="#f6c945" stroke-width=".7" fill="none" opacity=".8"/><ellipse cx="8.4" cy="10.6" rx="2.2" ry="1.6" fill="#fff" opacity=".42" transform="rotate(-30 8.4 10.6)"/></svg>';
 const BAT_SVG = '<svg viewBox="0 0 48 20" aria-hidden="true"><path d="M24 7c-1.3 0-2.1.8-2.6 1.8C19.6 6 15.8 4.5 8 5c3.6 1.6 5 3.8 5.4 6.4 2-.9 4-.6 5.6.7 1-1.3 2.6-1.3 3.6 0 .5-.9 1.2-1.4 1.4-1.4s.9.5 1.4 1.4c1-1.3 2.6-1.3 3.6 0 1.6-1.3 3.6-1.6 5.6-.7.4-2.6 1.8-4.8 5.4-6.4-7.8-.5-11.6 1-13.4 3.8C26.1 7.8 25.3 7 24 7z" fill="currentColor"/></svg>';
 // cls: the theme's class on <html> (index.html sets it before the first paint too); theme: where Default is kept
 const SEASONS = [
@@ -13582,25 +14054,34 @@ const SEASONS = [
     start: Date.UTC(2026, 10, 1, 7), end: Date.UTC(2026, 11, 1, 8), boardUntil: Date.UTC(2026, 11, 15), ends: "December 1", goal: 26,
     svg: PIE_SVG, one: "pie", many: "pies", unit: "pies", mark: "Pie tossup. Power it for a pie", how: "Power pie tossups to collect pies",
     room: "harvest-table", roomName: "Harvest Table", metal: "harvest", hue: "#3a2106" },
+  // (15.165) Christmas: the theme for everyone (Default sticks per device), presents, the advent calendar on the home
+  { key: "christmas", id: "christmas-2026", name: "Christmas", label: "Christmas 2026", cls: "xm", theme: "qb-xm-theme",
+    start: Date.UTC(2026, 11, 1, 8), end: Date.UTC(2027, 0, 1, 8), boardUntil: Date.UTC(2027, 0, 15), ends: "January 1", goal: 25,
+    svg: PRESENT_SVG, one: "present", many: "presents", unit: "presents", mark: "Present tossup. Power it for a present", how: "Power present tossups to unwrap presents",
+    room: "santas-workshop", roomName: "Santa's Workshop", metal: "frost", hue: "#0c3a24" },
 ];
-const HW = SEASONS[0], TG = SEASONS[1];
-const HW_WIN = [HW.start, HW.end], TG_WIN = [TG.start, TG.end];
-const seasonNow = (t = Date.now()) => SEASONS.find((e) => t >= e.start && t < e.end) || null;
+const HW = SEASONS[0], TG = SEASONS[1], XM = SEASONS[2];
+const HW_WIN = [HW.start, HW.end], TG_WIN = [TG.start, TG.end], XM_WIN = [XM.start, XM.end];
+// (15.168) a tester's Christmas switch (Settings → Appearance) brings Christmas before Dec 1
+const xmPreview = () => { try { return localStorage.getItem("qb-xm-preview") === "1" && Date.now() < XM.end; } catch (e) { return false; } };
+const seasonNow = (t = Date.now()) => (xmPreview() && t < XM.end ? XM : SEASONS.find((e) => t >= e.start && t < e.end) || null);
 const hwOn = () => seasonNow() === HW;
 function seasonThemeOn(ev) {
   if (!ev) return false;
   try { const v = localStorage.getItem(ev.theme); return ev.optIn ? v === "on" : v !== "default"; } catch (e) { return !ev.optIn; }
 }
-// the logo's first "o" becomes a jack-o'-lantern during Halloween (the word stays for screen readers)
-function hwLogos(on) {
+// the logo's first "o" becomes a jack-o'-lantern during Halloween, a bauble during Christmas (the word stays for
+// screen readers); pic: the picture, cropped to sit on the baseline at the letters' height
+function hwLogos(on, pic) {
   for (const el of document.querySelectorAll("#tb-brand, .wordmark")) {
-    const o = el.querySelector(":scope > .hw-o");
+    let o = el.querySelector(":scope > .hw-o");
+    if (on && o && o.dataset.pic !== String(pic.length)) { o.replaceWith(document.createTextNode(o.querySelector(".hw-sr")?.textContent || "o")); el.normalize(); o = null; }
     if (on && !o) {
       const tn = [...el.childNodes].find((n) => n.nodeType === 3 && /^\s*o/i.test(n.nodeValue));
       if (!tn) continue;
       const i = tn.nodeValue.search(/o/i), span = document.createElement("span");
       // cropped to the pumpkin, so its body sits on the baseline at the letters' height
-      span.className = "hw-o"; span.innerHTML = PUMPKIN_SVG.replace('viewBox="0 0 24 24"', 'viewBox="2.2 1.6 19.6 20.4"') + '<span class="hw-sr">' + tn.nodeValue[i] + "</span>";
+      span.className = "hw-o"; span.dataset.pic = String(pic.length); span.innerHTML = pic + '<span class="hw-sr">' + tn.nodeValue[i] + "</span>";
       const after = tn.splitText(i); after.nodeValue = after.nodeValue.slice(1);
       el.insertBefore(span, after);
     } else if (!on && o) {
@@ -13711,17 +14192,440 @@ function hwLightning(btn) {
   setTimeout(() => { flip(false); btn?.classList.remove("hw-zap"); }, reduce ? 500 : 1150);
   setTimeout(() => btn?.classList.remove("hw-spin"), reduce ? 1000 : 1700);
 }
+// ── Christmas 2026 (15.165): everything the theme hangs up. On while the Christmas theme is (html.xm), all of it
+// taken down when it isn't: lights along the top bar on every page; on the home a tree with presents, a snowman, a
+// gingerbread man, snow on the ground, baubles hanging from the lights, frost in the corners, Santa's sleigh across
+// the sky, falling snow, a Santa hat on the wordmark and a candy cane for its cursor, snow on the cards with a
+// wreath, holly, a stocking and candy canes, wrapped Tossups and Bonuses, and the advent calendar: 25 doors, one
+// opened by each present. The light and dark switch blinks the lights and rings sleigh bells. Reduced motion keeps
+// the pictures and stops the snow, the sleigh and the twinkling. ──
+const XM_COLORS = ["#ff4a4a", "#ffd23f", "#3ee07a", "#4fb4ff", "#ff7ad9", "#ff9a3c"];
+// the big tree: four tiers with snow on their tips, gold beads, lights that twinkle, baubles and a star; presents under it
+const XM_TREE_SVG = (() => {
+  const tiers = [[30, 96, 46], [62, 142, 66], [102, 188, 84], [144, 232, 99]];
+  let s = '<svg class="xm-tree-svg" viewBox="0 0 200 270" aria-hidden="true"><defs><linearGradient id="xmTg" x1="0" x2="1"><stop offset="0" stop-color="#0f4a2a"/><stop offset=".55" stop-color="#1c7d45"/><stop offset="1" stop-color="#14623a"/></linearGradient>' +
+    '<radialGradient id="xmStarG"><stop offset="0" stop-color="#fff6c2"/><stop offset=".5" stop-color="#ffd84d" stop-opacity=".55"/><stop offset="1" stop-color="#ffd84d" stop-opacity="0"/></radialGradient></defs>' +
+    '<rect x="88" y="228" width="24" height="24" rx="3" fill="#6b3f1d"/>';
+  for (const [top, bot, half] of tiers) {
+    // a tier with a scalloped hem, and snow lying along the hem
+    let hem = "";
+    const n = Math.round(half / 11), w = (2 * half) / n;
+    for (let i = 0; i < n; i++) { const x0 = 100 + half - i * w, x1 = x0 - w; hem += ` Q${(x0 + x1) / 2} ${bot + 9} ${x1} ${bot}`; }
+    s += `<path d="M100 ${top} L${100 + half} ${bot}${hem} Z" fill="url(#xmTg)"/>`;
+    for (let i = 0; i < n; i++) { const x0 = 100 + half - i * w, x1 = x0 - w; s += `<path d="M${x0 - 1} ${bot - 1} Q${(x0 + x1) / 2} ${bot + 8} ${x1 + 1} ${bot - 1} Q${(x0 + x1) / 2} ${bot + 2} ${x0 - 1} ${bot - 1}z" fill="#f3fbff"/>`; }
+    // gold beads draped across the tier
+    s += `<path d="M${100 - half * 0.72} ${bot - 22} Q100 ${bot - 4} ${100 + half * 0.72} ${bot - 30}" fill="none" stroke="#f6c945" stroke-width="3.2" stroke-linecap="round" stroke-dasharray=".1 6.4"/>`;
+  }
+  // lights and baubles, set by hand so they sit on the branches
+  const lights = [[86, 70], [112, 82], [96, 88], [70, 118], [126, 112], [100, 124], [148, 132], [52, 134], [80, 160], [118, 154], [62, 176], [140, 176], [100, 172], [34, 182],
+    [166, 184], [48, 214], [82, 204], [120, 210], [156, 218], [100, 222], [28, 224], [176, 226], [134, 196], [66, 196]];
+  lights.forEach(([x, y], i) => { s += `<circle class="xm-tl" style="--d:${((i * 0.37) % 2.4).toFixed(2)}s" cx="${x}" cy="${y}" r="3.3" fill="${XM_COLORS[i % XM_COLORS.length]}"/>`; });
+  const baubles = [[108, 64, "#e23d48"], [80, 102, "#f6c945"], [122, 134, "#4fb4ff"], [58, 154, "#e23d48"], [104, 150, "#e9eef5"], [146, 156, "#f6c945"], [92, 190, "#e23d48"], [40, 200, "#4fb4ff"], [130, 186, "#e9eef5"], [64, 226, "#f6c945"], [140, 228, "#e23d48"], [170, 204, "#4fb4ff"]];
+  for (const [x, y, c] of baubles) s += `<line x1="${x}" y1="${y - 9}" x2="${x}" y2="${y - 5}" stroke="#c4901a" stroke-width="1"/><circle cx="${x}" cy="${y}" r="6.2" fill="${c}"/><circle cx="${x - 2}" cy="${y - 2}" r="1.8" fill="#fff" opacity=".55"/><rect x="${x - 1.8}" y="${y - 7.6}" width="3.6" height="2.2" rx=".6" fill="#f6c945"/>`;
+  // a candy cane hung on a branch
+  s += '<path d="M150 108v-9a4.2 4.2 0 0 0-8.4 0" fill="none" stroke="#fff" stroke-width="3.2" stroke-linecap="round"/><path d="M150 108v-9a4.2 4.2 0 0 0-8.4 0" fill="none" stroke="#e23d48" stroke-width="3.2" stroke-dasharray="2.2 2.2"/>';
+  // the star
+  s += '<circle class="xm-glow" cx="100" cy="22" r="26" fill="url(#xmStarG)"/><path class="xm-star" d="M100 4l5.1 10.9 11.9 1.4-8.8 8.2 2.4 11.8L100 30.4l-10.6 5.9 2.4-11.8-8.8-8.2 11.9-1.4z" fill="#ffd84d" stroke="#e0a91a" stroke-width="1.2"/>';
+  // presents under the tree
+  const gifts = [[38, 238, 34, 26, "#d42a35", "#f6c945"], [72, 246, 28, 18, "#2f7fd6", "#fff"], [112, 242, 30, 22, "#1f8a4c", "#e23d48"], [146, 236, 38, 30, "#f6c945", "#d42a35"], [6, 248, 26, 18, "#8f5ad6", "#f6c945"]];
+  for (const [x, y, w, h, c, r] of gifts) s += `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="${c}"/><rect x="${x + w / 2 - 2.2}" y="${y}" width="4.4" height="${h}" fill="${r}"/><rect x="${x}" y="${y + h * 0.35}" width="${w}" height="3.6" fill="${r}" opacity=".85"/>` +
+    `<path d="M${x + w / 2} ${y}c-3-5-9-6-9-2.5 0 2.2 4 2.6 9 2.5zM${x + w / 2} ${y}c3-5 9-6 9-2.5 0 2.2-4 2.6-9 2.5z" fill="${r}"/>`;
+  return s + "</svg>";
+})();
+const XM_SNOWMAN_SVG = '<svg class="xm-snowman-svg" viewBox="0 0 150 210" aria-hidden="true"><defs><radialGradient id="xmSnowG" cx=".38" cy=".32" r=".75"><stop offset="0" stop-color="#ffffff"/><stop offset=".7" stop-color="#eaf3fb"/><stop offset="1" stop-color="#bfd5e8"/></radialGradient></defs>' +
+  '<g class="xm-arm-r"><path d="M100 104l36-26M128 84l6-12M124 88l12 0" stroke="#6b3f1d" stroke-width="3.4" stroke-linecap="round" fill="none"/></g>' +
+  '<path d="M50 106 18 88M26 92l-10 4M30 95l-4-11" stroke="#6b3f1d" stroke-width="3.4" stroke-linecap="round" fill="none"/>' +
+  '<circle cx="75" cy="166" r="40" fill="url(#xmSnowG)"/><circle cx="75" cy="106" r="30" fill="url(#xmSnowG)"/><circle cx="75" cy="60" r="22" fill="url(#xmSnowG)"/>' +
+  '<circle cx="75" cy="98" r="2.6" fill="#1d232b"/><circle cx="75" cy="112" r="2.6" fill="#1d232b"/><circle cx="75" cy="152" r="3" fill="#1d232b"/><circle cx="75" cy="168" r="3" fill="#1d232b"/>' +
+  '<circle cx="67" cy="55" r="2.6" fill="#1d232b"/><circle cx="83" cy="55" r="2.6" fill="#1d232b"/><path d="M75 61l18 4-18 3z" fill="#ff8a24"/>' +
+  '<g fill="#1d232b"><circle cx="66" cy="70" r="1.3"/><circle cx="70" cy="72.6" r="1.3"/><circle cx="75" cy="73.4" r="1.3"/><circle cx="80" cy="72.6" r="1.3"/><circle cx="84" cy="70" r="1.3"/></g>' +
+  '<path d="M52 80c14 8 32 8 46 0l2 8c-16 8-34 8-50 0z" fill="#d42a35"/><path d="M84 84l6 30 9-2-5-29z" fill="#d42a35"/><path d="M60 82.6l3 8M70 84.6l1.6 8M80 84.6l-1.6 8M90 82.6l-3 8M86 96l7-1.2M88 104l7-1.4" stroke="#1f8a4c" stroke-width="2.6"/>' +
+  '<rect x="49" y="38" width="52" height="6" rx="2" fill="#1d232b"/><rect x="58" y="8" width="34" height="32" rx="2" fill="#1d232b"/><rect x="58" y="30" width="34" height="6" fill="#d42a35"/>' +
+  '<path d="M86 30c4-6 10-5 10 0-4 2-8 1-10 0zM86 30c-2-6 2-10 6-8-1 4-4 7-6 8z" fill="#1f8a4c"/><circle cx="88" cy="31" r="2" fill="#ff4a4a"/><circle cx="91.6" cy="32.4" r="1.7" fill="#ff4a4a"/></svg>';
+// Santa in his sleigh with his sack, behind four reindeer: Rudolph in front, his nose lit
+const XM_SLEIGH_SVG = (() => {
+  const deer = (x, y, nose) => `<g transform="translate(${x} ${y})"><path d="M9 6c3-2 5-6 6-11M15-5l-3-6M15-5l3-6M12 -2l-5-3M13-8l-4-3" stroke="#d9b48a" stroke-width="1.6" stroke-linecap="round" fill="none"/>` +
+    `<path d="M10 7c-4 0-8 1-9 3 1 2 4 2 7 1l3-1" fill="#8a5a32"/>${nose ? '<circle class="xm-nose-glow" cx="1.3" cy="9.6" r="6.5" fill="#ff3b3b"/>' : ""}<circle cx="1.3" cy="9.6" r="${nose ? 2.3 : 1.4}" fill="${nose ? "#ff2a2a" : "#3b2412"}" ${nose ? 'class="xm-nose"' : ""}/>` +
+    `<path d="M9 8c4 2 6 6 6 9 7 2 17 2 22-1 2-1 2-6-1-8-7-3-17-3-22-2-3 0-4 1-5 2z" fill="#8a5a32"/><path d="M16 17c5 1 13 1 19-1" stroke="#c99568" stroke-width="2.4" stroke-linecap="round" fill="none"/>` +
+    `<path class="xm-leg a" d="M17 18l-6 7M20 18l-3 9M33 17l7 6M36 16l9 3" stroke="#6b4426" stroke-width="2.2" stroke-linecap="round"/><path d="M37 9l5-3" stroke="#d9b48a" stroke-width="2.4" stroke-linecap="round"/></g>`;
+  let s = '<svg class="xm-sleigh-svg" viewBox="0 0 330 80" aria-hidden="true">';
+  s += '<path d="M38 36C70 34 110 36 150 35 190 34 220 38 246 44" stroke="#f6c945" stroke-width="1.4" fill="none"/><path d="M84 35c40 2 80 2 120 5" stroke="#f6c945" stroke-width="1" fill="none" opacity=".7"/>';
+  s += deer(4, 22, true) + deer(56, 18, false) + deer(108, 23, false) + deer(160, 19, false);
+  // the sleigh
+  s += '<path d="M232 34h66c6 0 10 4 10 10v8c0 6-5 10-11 10h-50c-9 0-16-6-18-14z" fill="#c81e2c"/><path d="M232 34c-6-2-8-8-3-10 4-1 6 3 4 6" stroke="#f6c945" stroke-width="2.4" fill="none"/>' +
+    '<path d="M222 70h80c8 0 12-4 12-9" stroke="#f6c945" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M216 64c-2 4 0 7 6 6" stroke="#f6c945" stroke-width="3" fill="none" stroke-linecap="round"/><path d="M246 62v8M296 62v8" stroke="#f6c945" stroke-width="2.4"/>' +
+    '<path d="M236 46h66" stroke="#f6c945" stroke-width="1.6" stroke-dasharray="2 4"/>';
+  // the sack, with presents peeking out
+  s += '<rect x="282" y="10" width="10" height="9" fill="#2f7fd6"/><rect x="292" y="13" width="9" height="8" fill="#1f8a4c"/><path d="M276 36c-2-12 4-20 14-21 11-1 18 6 16 21z" fill="#8c6239"/><path d="M282 18c4-2 12-2 16 0" stroke="#5e3f22" stroke-width="2" fill="none"/>';
+  // Santa
+  s += '<path d="M250 36c0-10 6-16 13-16s13 6 13 16z" fill="#d42a35"/><path d="M250 34h26v3h-26z" fill="#fff"/><circle cx="257" cy="16" r="6" fill="#f1c7a5"/>' +
+    '<path d="M251 17c1 7 4 10 7 10s5-3 6-8c-3 2-9 2-13-2z" fill="#fff"/><path d="M250 12c1-7 9-9 14-5l4 6-3 1c-3-3-8-4-15-2z" fill="#d42a35"/><circle cx="268" cy="14" r="2.4" fill="#fff"/><path d="M250 12h14" stroke="#fff" stroke-width="2.6" stroke-linecap="round"/>' +
+    '<path d="M250 28c-6-2-12-4-18 0" stroke="#d42a35" stroke-width="4" stroke-linecap="round" fill="none"/>';
+  // a trail of sparkles
+  for (const [x, y, r, d] of [[316, 30, 1.6, 0], [322, 40, 1.2, 0.3], [312, 50, 1.4, 0.6], [326, 22, 1, 0.9], [318, 58, 1.1, 0.45]]) s += `<circle class="xm-spark" style="--d:${d}s" cx="${x}" cy="${y}" r="${r}" fill="#fff3b0"/>`;
+  return s + "</svg>";
+})();
+const XM_WREATH_SVG = (() => {
+  let s = '<svg class="xm-wreath-svg" viewBox="0 0 90 90" aria-hidden="true">';
+  for (let i = 0; i < 26; i++) { const a = (i / 26) * Math.PI * 2, x = 45 + 28 * Math.cos(a), y = 45 + 28 * Math.sin(a); s += `<ellipse cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" rx="9" ry="4.4" fill="${i % 2 ? "#1c7d45" : "#2fae62"}" transform="rotate(${((a * 180) / Math.PI + 60).toFixed(0)} ${x.toFixed(1)} ${y.toFixed(1)})"/>`; }
+  for (let i = 0; i < 26; i++) { const a = (i / 26) * Math.PI * 2 + 0.12, x = 45 + 22 * Math.cos(a), y = 45 + 22 * Math.sin(a); s += `<ellipse cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" rx="7" ry="3.4" fill="${i % 2 ? "#15603a" : "#238f52"}" transform="rotate(${((a * 180) / Math.PI - 50).toFixed(0)} ${x.toFixed(1)} ${y.toFixed(1)})"/>`; }
+  for (const [x, y] of [[20, 30], [70, 26], [16, 58], [74, 60], [42, 16], [56, 74], [30, 72]]) s += `<circle cx="${x}" cy="${y}" r="3.2" fill="#e8232f"/><circle cx="${x - 1}" cy="${y - 1}" r="1" fill="#fff" opacity=".6"/>`;
+  s += '<path d="M45 70c-8-10-20-12-20-4 0 6 12 6 20 4zM45 70c8-10 20-12 20-4 0 6-12 6-20 4z" fill="#d42a35"/><path d="M42 71l-6 16 6-3 3 4 2-16zM48 71l6 16-6-3-3 4-2-16z" fill="#b0182a"/><circle cx="45" cy="70" r="4" fill="#e8434d"/>';
+  return s + "</svg>";
+})();
+const XM_HOLLY_SVG = '<svg class="xm-holly-svg" viewBox="0 0 70 44" aria-hidden="true"><path d="M34 24C26 22 20 14 8 14c3 3 2 6-1 7 4 1 5 4 3 7 5-2 8 0 9 4 2-4 6-5 9-3 0-3 3-5 6-5z" fill="#1c7d45"/><path d="M34 24c-9-4-17-6-23-9" stroke="#0f4a2a" stroke-width="1" fill="none"/>' +
+  '<path d="M36 24c8-2 14-10 26-10-3 3-2 6 1 7-4 1-5 4-3 7-5-2-8 0-9 4-2-4-6-5-9-3 0-3-3-5-6-5z" fill="#238f52"/><path d="M36 24c9-4 17-6 23-9" stroke="#0f4a2a" stroke-width="1" fill="none"/>' +
+  '<circle cx="31" cy="27" r="4.6" fill="#e8232f"/><circle cx="39" cy="27.6" r="4.6" fill="#d41c28"/><circle cx="35" cy="20.6" r="4.6" fill="#ee3440"/><circle cx="33.6" cy="19" r="1.4" fill="#fff" opacity=".6"/></svg>';
+const XM_CANE_SVG = '<svg class="xm-cane-svg" viewBox="0 0 30 84" aria-hidden="true"><path d="M21 80V24a9 9 0 0 0-18 0" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round"/><path d="M21 80V24a9 9 0 0 0-18 0" fill="none" stroke="#e8232f" stroke-width="7" stroke-dasharray="5 5"/></svg>';
+const XM_GINGER_SVG = '<svg class="xm-ginger-svg" viewBox="0 0 54 55" aria-hidden="true"><path d="M27 2c7 0 11 5 11 11 0 3-1 5-2 6h11c4 0 6 6 0 8l-9 3 3 18c1 6-5 8-8 4l-6-10-6 10c-3 4-9 2-8-4l3-18-9-3c-6-2-4-8 0-8h11c-1-1-2-3-2-6 0-6 4-11 11-11z" fill="#b86b32"/>' +
+  '<path d="M10.5 21c1.5 1.4 1.5 3.6 0 5M43.5 21c-1.5 1.4-1.5 3.6 0 5M14.6 45.5q2.6 1.8 5.2 0M34.2 45.5q2.6 1.8 5.2 0" stroke="#fff" stroke-width="1.4" fill="none" stroke-linecap="round"/><circle cx="23" cy="11" r="1.6" fill="#fff"/><circle cx="31" cy="11" r="1.6" fill="#fff"/><path d="M22 16c3 3 7 3 10 0" stroke="#fff" stroke-width="1.3" fill="none" stroke-linecap="round"/>' +
+  '<circle cx="27" cy="26" r="2" fill="#e8232f"/><circle cx="27" cy="33" r="2" fill="#3ee07a"/><circle cx="27" cy="40" r="2" fill="#e8232f"/></svg>';
+const XM_STOCKING_SVG = '<svg class="xm-stocking-svg" viewBox="0 0 50 78" aria-hidden="true"><path d="M26 10l3-8" stroke="#fff" stroke-width="3.4" stroke-linecap="round"/><path d="M26 10l3-8" stroke="#e8232f" stroke-width="3.4" stroke-dasharray="2.4 2.4"/><rect x="18" y="4" width="10" height="9" rx="1" fill="#2f7fd6"/>' +
+  '<path d="M8 16h26v30c0 4 2 8 6 10 6 3 8 8 6 13s-8 7-14 5L16 66C9 63 6 57 7 50z" fill="#d42a35"/><path d="M34 52c5 2 10 6 10 11" stroke="#1f8a4c" stroke-width="7" fill="none" opacity=".9"/><path d="M14 30h20M12 40h22" stroke="#f6c945" stroke-width="1.6" stroke-dasharray="3 3"/>' +
+  '<rect x="4" y="10" width="34" height="11" rx="5.5" fill="#fff"/><circle cx="10" cy="15" r="1.4" fill="#e6eef6"/><circle cx="20" cy="17" r="1.4" fill="#e6eef6"/><circle cx="31" cy="14" r="1.4" fill="#e6eef6"/></svg>';
+const XM_HAT_SVG = '<svg class="xm-hat-svg" viewBox="0 0 64 52" aria-hidden="true"><path d="M8 40C12 22 24 8 40 6c9-1 15 5 16 14 1 6-1 11-3 14-1-6-4-11-9-12 0 8 2 14 2 18z" fill="#d42a35"/><path d="M40 6c9-1 15 5 16 14" stroke="#ff6470" stroke-width="2" fill="none" opacity=".6"/>' +
+  '<rect x="3" y="36" width="50" height="12" rx="6" fill="#fff"/><circle cx="53" cy="36" r="7" fill="#fff"/><circle cx="51" cy="34" r="2.4" fill="#eef5fb"/></svg>';
+// a hanging bauble (its colour is the element's colour)
+const XM_HANG_SVG = '<svg viewBox="0 0 24 30" aria-hidden="true"><rect x="9" y="1" width="6" height="4" rx="1" fill="#f6c945"/><circle cx="12" cy="17" r="11" fill="currentColor"/><path d="M2 15c6 3 14 3 20 0" stroke="#fff" stroke-width="1.2" fill="none" opacity=".5"/><ellipse cx="8" cy="12" rx="2.8" ry="2" fill="#fff" opacity=".5" transform="rotate(-30 8 12)"/></svg>';
+const XM_GROUND_SVG = '<svg viewBox="0 0 1200 80" preserveAspectRatio="none" aria-hidden="true"><path d="M0 34C90 14 170 40 260 30s190-26 300-8 180 26 290 10 210-24 350-6V80H0z" fill="var(--xm-snow2)"/><path d="M0 48C110 30 200 56 320 44s230-22 340-4 210 18 320 6 160-8 220 0V80H0z" fill="var(--xm-snow)"/></svg>';
+// the cards' snow: lumps along the top edge and icicles under it
+// (round 6; the user: "snow layers are a bit weird here") snow lying along a card's top: uneven, softly rounded drifts drawn
+// at the card's own width (one row of equal bumps stretched across a wide card read as scallops), a lip that just
+// overhangs the edge with a few rounded drips, a light catch along the top
+function xmCapSvg(w, seed) {
+  w = Math.max(120, Math.round(w || 400));
+  let q = (Math.abs(seed | 0) * 9301 + 49297) % 233280; const R = () => (q = (q * 9301 + 49297) % 233280) / 233280;
+  let x = 0, y = 12 + R() * 2, top = `M0 ${y.toFixed(1)}`, hi = `M0 ${(y + 0.8).toFixed(1)}`;
+  while (x < w) {
+    const sw = 46 + R() * 84, nx = Math.min(w, x + sw), peak = 2.5 + R() * 4.5, ny = 9.5 + R() * 3.5;
+    const c1 = `${(x + sw * 0.28).toFixed(1)} ${peak.toFixed(1)}`, c2 = `${(x + sw * 0.72).toFixed(1)} ${(peak + R() * 1.5).toFixed(1)}`;
+    top += ` C${c1} ${c2} ${nx.toFixed(1)} ${ny.toFixed(1)}`;
+    hi += ` C${(x + sw * 0.28).toFixed(1)} ${(peak + 1.2).toFixed(1)} ${(x + sw * 0.72).toFixed(1)} ${(peak + 1.6).toFixed(1)} ${nx.toFixed(1)} ${(ny + 0.9).toFixed(1)}`;
+    x = nx;
+  }
+  // the lip along the card's edge, a little wavy, with a few soft drips
+  let lip = `L${w} 16.5`, drips = "";
+  for (let lx = w; lx > 0;) { const step = 30 + R() * 50, nx = Math.max(0, lx - step); lip += ` Q${((lx + nx) / 2).toFixed(1)} ${(17.5 + R() * 1.6).toFixed(1)} ${nx.toFixed(1)} 16.5`; lx = nx; }
+  for (let dx = 40 + R() * 80; dx < w - 20; dx += 120 + R() * 160) { const L = 3 + R() * 4.5, r = 1.6 + R() * 0.8; drips += `<path d="M${(dx - r).toFixed(1)} 16.6 L${(dx - r * 0.7).toFixed(1)} ${(16.6 + L).toFixed(1)} a${r.toFixed(1)} ${r.toFixed(1)} 0 0 0 ${(r * 1.4).toFixed(1)} 0 L${(dx + r).toFixed(1)} 16.6z" fill="var(--xm-snow)"/>`; }
+  return `<svg viewBox="0 0 ${w} 26" preserveAspectRatio="none" aria-hidden="true">${drips}<path d="${top} ${lip} L0 16.5z" fill="var(--xm-snow)"/><path d="M0 16.4H${w}" stroke="var(--xm-snow2)" stroke-width="1.2" opacity="0.7"/><path d="${hi}" fill="none" stroke="#ffffff" stroke-width="1.1" opacity="0.65"/></svg>`;
+}
+// the advent doors, mixed up as on a real calendar
+const XM_DOORS = [17, 4, 22, 9, 13, 1, 25, 6, 19, 11, 3, 15, 24, 8, 20, 2, 14, 10, 23, 5, 18, 12, 7, 21, 16];
+let _xmOn = false, _xmSnow = null, _xmN = null, _xmLightsW = 0;
+function xmEl(tag, cls, html) { const e = document.createElement(tag); e.className = "xm-deco " + cls; if (html != null) e.innerHTML = html; e.setAttribute("aria-hidden", "true"); return e; }
+// "12 days to Christmas", in the viewer's own calendar
+function xmCountText(now = new Date()) {
+  const m = now.getMonth(), d = now.getDate();
+  if (m === 0) return "Happy New Year";
+  // (15.168) a tester's Christmas switch brings it before December: count the days to the 25th
+  if (m === 10) { const days = Math.round((new Date(now.getFullYear(), 11, 25) - new Date(now.getFullYear(), m, d)) / 864e5); return days + " days to Christmas"; }
+  if (m !== 11) return "";
+  if (d === 25) return "Merry Christmas";
+  if (d === 31) return "Happy New Year's Eve";
+  if (d > 25) return "Happy holidays";
+  return d === 24 ? "Christmas is tomorrow" : 25 - d + " days to Christmas";
+}
+// the countdown pill's clock (a click on it): what's left to Christmas morning, to the second
+function xmClockText(now = new Date()) {
+  if (now.getMonth() !== 11 || now.getDate() >= 25) return xmCountText(now);
+  const s = Math.max(0, Math.floor((new Date(now.getFullYear(), 11, 25) - now) / 1000)), p = (n) => String(n).padStart(2, "0");
+  return `${Math.floor(s / 86400)}d ${p(Math.floor(s / 3600) % 24)}h ${p(Math.floor(s / 60) % 60)}m ${p(s % 60)}s to Christmas`;
+}
+function xmLightsFill(box) {
+  const w = box.clientWidth || innerWidth, n = Math.max(6, Math.round(w / 46));
+  if (n === _xmLightsW && box.childElementCount) return;
+  _xmLightsW = n;
+  let wire = "M0 3";
+  for (let i = 0; i < n; i++) wire += ` Q${i * 46 + 23} 21 ${(i + 1) * 46} 3`;
+  let html = `<svg class="xm-wire" viewBox="0 0 ${n * 46} 24" preserveAspectRatio="none" aria-hidden="true"><path d="${wire}" fill="none" stroke="var(--xm-wire)" stroke-width="2"/></svg>`;
+  for (let i = 0; i < n; i++) html += `<span class="xm-bulb" style="left:${(((i + 0.5) / n) * 100).toFixed(3)}%;--c:${XM_COLORS[i % XM_COLORS.length]};--d:${((i * 0.61) % 3).toFixed(2)}s;--r:${i % 2 ? 8 : -8}deg"></span>`;
+  box.innerHTML = html;
+}
+// falling snow on the home: a canvas over it, only while the home is showing and the tab is in front
+function xmSnowStart(host) {
+  try { if (matchMedia("(prefers-reduced-motion: reduce)").matches) return null; } catch (e) {}
+  const cv = xmEl("canvas", "xm-snow");
+  host.appendChild(cv);
+  const ctx = cv.getContext("2d");
+  let W = 0, H = 0, flakes = [], pops = [], raf = 0, last = 0, gust = 0, alive = true;
+  const mk = (anyY) => {
+    const k = Math.random(), r = k < 0.7 ? 0.8 + Math.random() * 1.5 : k < 0.95 ? 2.2 + Math.random() * 1.6 : 4.5 + Math.random() * 3.5;
+    return { x: Math.random() * W, y: anyY ? Math.random() * H : -12, r, vy: 0.35 + r * 0.16, ph: Math.random() * 6.3, sw: 0.25 + Math.random() * 0.75, a: 0.55 + Math.random() * 0.45, rot: Math.random() * 6.3, vr: (Math.random() - 0.5) * 0.02 };
+  };
+  const size = () => {
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    W = host.clientWidth; H = host.clientHeight;
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    const n = Math.min(240, Math.round((W * H) / 6500));
+    while (flakes.length < n) flakes.push(mk(true));
+    flakes.length = n;
+  };
+  const crystal = (f, light) => {
+    ctx.save(); ctx.translate(f.x, f.y); ctx.rotate(f.rot);
+    ctx.strokeStyle = light ? `rgba(120,160,205,${f.a})` : `rgba(255,255,255,${f.a})`; ctx.lineWidth = 1.1; ctx.lineCap = "round";
+    ctx.beginPath();
+    for (let i = 0; i < 6; i++) {
+      const a = (i * Math.PI) / 3, c = Math.cos(a), s = Math.sin(a);
+      ctx.moveTo(0, 0); ctx.lineTo(c * f.r, s * f.r);
+      const bx = c * f.r * 0.55, by = s * f.r * 0.55, b = f.r * 0.3;
+      ctx.moveTo(bx, by); ctx.lineTo(bx + Math.cos(a + 0.7) * b, by + Math.sin(a + 0.7) * b);
+      ctx.moveTo(bx, by); ctx.lineTo(bx + Math.cos(a - 0.7) * b, by + Math.sin(a - 0.7) * b);
+    }
+    ctx.stroke(); ctx.restore();
+  };
+  const frame = (t) => {
+    raf = 0;
+    if (!alive) return;
+    const dt = Math.min(3, (t - (last || t)) / 16.7) || 1;
+    last = t;
+    gust *= 0.985;
+    const wind = Math.sin(t / 9000) * 0.3 + gust, light = document.documentElement.getAttribute("data-theme") === "light";
+    ctx.clearRect(0, 0, W, H);
+    for (const f of flakes) {
+      f.ph += 0.014 * dt; f.rot += f.vr * dt;
+      f.x += (Math.sin(f.ph) * f.sw * 0.55 + wind * (0.5 + f.r * 0.12)) * dt;
+      f.y += f.vy * dt;
+      if (f.y > H + 12 || f.x < -30 || f.x > W + 30) { Object.assign(f, mk(false)); f.x = Math.random() * W; }
+      if (f.r > 4.4) { crystal(f, light); continue; }
+      // (light mode: white snow on a pale page was lost; a pale blue flake with a little white catch of light, never a ring)
+      if (light) { ctx.fillStyle = `rgba(138,168,206,${Math.min(1, f.a * 1.1)})`; ctx.beginPath(); ctx.arc(f.x, f.y, f.r + 0.5, 0, 6.283); ctx.fill(); ctx.fillStyle = `rgba(255,255,255,${f.a * 0.9})`; ctx.beginPath(); ctx.arc(f.x - f.r * 0.25, f.y - f.r * 0.25, f.r * 0.45, 0, 6.283); ctx.fill(); continue; }
+      ctx.fillStyle = `rgba(255,255,255,${f.a})`; ctx.beginPath(); ctx.arc(f.x, f.y, f.r, 0, 6.283); ctx.fill();
+    }
+    // a click's burst: snow, gold, berries or confetti thrown up and falling away
+    for (let i = pops.length - 1; i >= 0; i--) {
+      const p = pops[i];
+      p.vy += 0.12 * dt; p.vx *= 0.985; p.x += p.vx * dt; p.y += p.vy * dt; p.life -= dt / p.max;
+      if (p.life <= 0) { pops.splice(i, 1); continue; }
+      ctx.globalAlpha = Math.min(1, p.life * 1.6);
+      ctx.fillStyle = p.c || (light ? "#9fc0dc" : "#ffffff");
+      if (p.sq) { p.rot += 0.15 * dt; ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.rot); ctx.fillRect(-p.r, -p.r * 0.6, p.r * 2, p.r * 1.2); ctx.restore(); }
+      else { ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 6.283); ctx.fill(); }
+    }
+    ctx.globalAlpha = 1;
+    go();
+  };
+  const showing = () => host.classList.contains("active") && !document.hidden;
+  const go = () => { if (!raf && alive && showing()) raf = requestAnimationFrame(frame); else if (!showing()) last = 0; };
+  const ro = new ResizeObserver(() => { size(); go(); });
+  ro.observe(host);
+  const mo = new MutationObserver(go);
+  mo.observe(host, { attributes: true, attributeFilter: ["class"] });
+  const vis = () => go();
+  document.addEventListener("visibilitychange", vis);
+  size(); go();
+  return {
+    gust() { gust = Math.random() < 0.5 ? -4 : 4; },
+    // kind: "snow" (the default), "gold", "berry" or "confetti"; x and y are the page's (clientX, clientY)
+    burst(cx, cy, kind) {
+      const b = host.getBoundingClientRect(), x = cx - b.left, y = cy - b.top, conf = kind === "confetti";
+      const cols = kind === "gold" ? ["#ffd84d", "#fff2b0", "#f6c945"] : kind === "berry" ? ["#e23d48", "#b0182a", "#ff6470"] : conf ? XM_COLORS : null;
+      for (let i = 0, n = conf ? 38 : 26; i < n; i++) {
+        const a = Math.random() * 6.283, sp = 1.4 + Math.random() * 3.6;
+        pops.push({ x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 2.4, r: conf ? 2.4 + Math.random() * 2 : 1.4 + Math.random() * 2.4, life: 1, max: 45 + Math.random() * 35, rot: Math.random() * 6.3, sq: conf, c: cols ? cols[i % cols.length] : null });
+      }
+      if (pops.length > 400) pops.splice(0, pops.length - 400);
+      go();
+    },
+    stop() { alive = false; if (raf) cancelAnimationFrame(raf); ro.disconnect(); mo.disconnect(); document.removeEventListener("visibilitychange", vis); cv.remove(); },
+  };
+}
+// the advent calendar: n presents open doors 1 to n; today's door has a gold ring
+function xmAdventHtml() {
+  const doors = XM_DOORS.map((d, i) => `<button type="button" class="xm-door" data-xm="door" data-n="${d}" style="--hue:${["#b3202c", "#1a6e3d", "#b8861b", "#1d5fa8", "#8c2a8c"][i % 5]}" aria-label="Door ${d}"><span class="xm-door-in">${PRESENT_SVG}</span><span class="xm-door-lid"><b>${d}</b></span></button>`).join("");
+  return `<div class="xm-adv-head"><h2 id="h-advent">${PRESENT_SVG}Advent Calendar</h2><span class="xm-adv-n"><b class="num" id="xm-adv-n">0</b> of 25 presents</span></div>` +
+    `<div class="xm-doors">${doors}</div>` +
+    `<div class="xm-adv-foot"><p>Power present tossups to open the doors. Each present opens one.</p><div class="xm-adv-act"><button type="button" class="btn btn-md" id="xm-room">${escapeHtml(XM.roomName)}</button><button type="button" class="btn btn-md" id="xm-board">Leaderboard</button></div></div>`;
+}
+function xmAdventPaint(n) {
+  if (n != null) _xmN = n;
+  const box = document.querySelector(".xm-advent");
+  if (!box) return;
+  const have = Math.max(0, Math.min(25, _xmN || 0)), now = new Date(), today = now.getMonth() === 11 && now.getDate() <= 25 ? now.getDate() : 0;
+  const num = box.querySelector("#xm-adv-n"); if (num) num.textContent = String(_xmN || 0);
+  for (const d of box.querySelectorAll(".xm-door")) {
+    const k = Number(d.dataset.n), open = k <= have;
+    d.classList.toggle("open", open); d.classList.toggle("today", k === today);
+    d.setAttribute("aria-label", "Door " + k + (open ? ", open" : ""));
+    d.title = open ? "Door " + k + ". Opened by a present" : k === today ? "Today's door" : "Door " + k;
+  }
+}
+function xmAdventLoad() {
+  const count = (d) => (d ? seasonItemsOf(d, XM).length : null);
+  try { API.getQuick("/api/answer-powers", (d) => xmAdventPaint(count(d))).then((d) => xmAdventPaint(count(d))).catch(() => {}); } catch (e) {}
+}
+// (15.165) everything on the Christmas home does something when clicked. The scene lies under the page's content, so
+// a click on the page's background looks for a part of it under the pointer; a click on nothing throws up snow.
+function xmWire(home) {
+  const NOTES = [1047, 1175, 1319, 1568, 1760, 2093, 2349, 2637];   // the baubles and the lights play C D E G A up the scale
+  const go = (el, cls = "xm-go", ms = 1000) => { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); clearTimeout(el._xmT); el._xmT = setTimeout(() => el.classList.remove(cls), ms); };
+  const snd = (f, ...a) => { try { Sound[f](...a); } catch (e) {} };
+  const burst = (x, y, kind) => { try { if (_xmSnow) _xmSnow.burst(x, y, kind); } catch (e) {} };
+  const mid = (el, fy = 0.5) => { const b = el.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height * fy]; };
+  const lights = document.querySelector(".xm-lights");
+  if (lights) lights.addEventListener("click", (e) => {
+    const b = e.target.closest(".xm-bulb"); if (!b || !_xmOn) return;
+    const i = XM_COLORS.indexOf(b.style.getPropertyValue("--c").trim());
+    b.style.setProperty("--c", XM_COLORS[(i + 1) % XM_COLORS.length]);
+    go(b, "xm-go", 500);
+    snd("chime", NOTES[[...b.parentNode.children].indexOf(b) % NOTES.length], 0.7);
+  });
+  if (!home || home._xmWired) return;
+  home._xmWired = true;
+  let clock = 0;
+  const acts = {
+    tree() { const sc = home.querySelector(".xm-scene"), st = home.querySelector(".xm-star"); if (sc) go(sc, "xm-twinkle", 1600); if (st) burst(...mid(st), "gold"); snd("jingle"); },
+    snowman(el) { go(el, "xm-go", 900); burst(...mid(el, 0.15)); snd("chime", 784); setTimeout(() => snd("chime", 1047), 150); },
+    ginger(el) { go(el, "xm-go", 1000); snd("chime", 1319); setTimeout(() => snd("chime", 1760), 280); },
+    hb(el) { go(el, "xm-go", 1600); snd("chime", NOTES[Number(el.dataset.i) % NOTES.length]); },
+    pile(el) { go(el, "xm-go", 900); burst(...mid(el, 0.3), "confetti"); snd("jingle"); },
+    // the sleigh drops presents as it goes
+    sleigh(el) {
+      const sc = home.querySelector(".xm-scene"); if (!sc) return;
+      const s = sc.getBoundingClientRect(), b = el.getBoundingClientRect();
+      for (let i = 0; i < 3; i++) {
+        const d = xmEl("span", "xm-drop", PRESENT_SVG);
+        d.style.left = (b.left - s.left + b.width * (0.5 + i * 0.13)) + "px"; d.style.top = (b.top - s.top + b.height * 0.55) + "px";
+        d.style.setProperty("--fall", Math.max(80, s.bottom - b.bottom - 40) + "px"); d.style.animationDelay = i * 0.2 + "s";
+        sc.appendChild(d); setTimeout(() => d.remove(), 1900 + i * 200);
+      }
+      snd("jingle");
+    },
+    o(el) { go(el, "xm-go", 900); snd("chime", 2093); },
+    hat(el) { go(el, "xm-go", 900); snd("chime", 1568); setTimeout(() => snd("chime", 2093), 420); },
+    caret(el) { go(el, "xm-go", 800); snd("chime", 1175); },
+    // the countdown turns into a clock, ticking to the second, and back
+    count(el) {
+      clearInterval(clock); clock = 0;
+      if (el.dataset.mode === "clock") { el.dataset.mode = ""; el.textContent = xmCountText(); return; }
+      el.dataset.mode = "clock";
+      const tick = () => {
+        if (!el.isConnected || !home.classList.contains("active")) { clearInterval(clock); clock = 0; el.dataset.mode = ""; if (el.isConnected) el.textContent = xmCountText(); return; }
+        el.textContent = xmClockText();
+      };
+      tick(); clock = setInterval(tick, 1000);
+      snd("chime", 1568);
+    },
+    wreath(el) { go(el, "xm-go", 1000); snd("jingle"); },
+    holly(el, e) { go(el, "xm-go", 600); burst(e.clientX, e.clientY, "berry"); snd("chime", 1760); },
+    canes(el) { go(el, "xm-go", 600); snd("chime", 1319); setTimeout(() => snd("chime", 1175), 120); },
+    // a candy cane jumps out of the stocking
+    stocking(el) {
+      go(el, "xm-go", 1600);
+      const card = el.parentNode, c = card.getBoundingClientRect(), b = el.getBoundingClientRect();
+      const k = xmEl("span", "xm-candy", XM_CANE_SVG);
+      k.style.left = (b.left - c.left + b.width * 0.32) + "px"; k.style.top = (b.top - c.top) + "px";
+      card.appendChild(k); setTimeout(() => k.remove(), 1300);
+      snd("chime", 1319); setTimeout(() => snd("chime", 1760), 180);
+    },
+    cap(el, e) { go(el, "xm-go", 450); burst(e.clientX, e.clientY); },
+    // the advent calendar: an open door shows its present, a shut one rattles
+    door(el) {
+      el.classList.remove("xm-shake", "xm-peek"); void el.offsetWidth;
+      if (el.classList.contains("open")) { el.classList.add("xm-peek"); snd("jingle"); } else el.classList.add("xm-shake");
+    },
+  };
+  const SEL = "[data-xm], .wordmark .hw-o, .wordmark .caret";
+  const kind = (el) => el.dataset.xm || (el.classList.contains("hw-o") ? "o" : el.classList.contains("caret") ? "caret" : "");
+  const bg = (t) => !t.closest("button, a, input, select, textarea, label, summary, [contenteditable], .hcard");
+  const under = (e) => { for (const n of document.elementsFromPoint(e.clientX, e.clientY)) { const h = n.closest && n.closest(".xm-scene [data-xm]"); if (h) return h; } return null; };
+  home.addEventListener("click", (e) => {
+    if (!_xmOn) return;
+    let el = e.target.closest(SEL);
+    if (!el && bg(e.target)) el = under(e);
+    if (el) { const k = kind(el), a = acts[k]; if (a) a(el, e); if (window.QBPlay && window.QBPlay.decorGo && el.closest(".xm-scene")) window.QBPlay.decorGo(k); return; }   // (15.168) testers: the sleigh, the presents, the gingerbread man and the snowman lead to the games
+    if (bg(e.target)) burst(e.clientX, e.clientY);
+  });
+  // the pointing hand over the scene's parts, which sit under the page
+  let raf = 0, last = null;
+  home.addEventListener("pointermove", (e) => {
+    if (e.pointerType !== "mouse") return;
+    last = e;
+    if (!raf) raf = requestAnimationFrame(() => { raf = 0; home.classList.toggle("xm-point", !!(_xmOn && last && !last.target.closest(SEL) && bg(last.target) && under(last))); });
+  });
+}
+let _xmHooked = false;
+function xmDecor(on) {
+  if (on === _xmOn) { if (on) { const c = document.querySelector(".xm-count"); if (c) c.textContent = xmCountText(); } return; }
+  _xmOn = on;
+  if (_xmSnow) { _xmSnow.stop(); _xmSnow = null; }
+  document.querySelectorAll(".xm-deco").forEach((e) => e.remove());
+  document.querySelectorAll(".pl-towed, .pl-floored").forEach((e) => e.classList.remove("pl-towed", "pl-floored"));   // (15.168) the games' room for the tug of war and the floor
+  document.querySelectorAll(".xm-gift").forEach((e) => e.classList.remove("xm-gift"));
+  _xmLightsW = 0;
+  if (!on) return;
+  const bar = document.querySelector(".app-topbar"), home = document.getElementById("title-screen");
+  if (bar) { const l = xmEl("div", "xm-lights"); bar.appendChild(l); xmLightsFill(l); }
+  if (home) {
+    const scene = xmEl("div", "xm-scene");
+    scene.innerHTML = '<div class="xm-frost"></div>' +
+      [[2.5, 70, "#e23d48", 0], [8, 112, "#f6c945", 0.6], [14.5, 54, "#4fb4ff", 1.1], [21, 90, "#3ee07a", 0.3], [79, 96, "#ff7ad9", 0.9], [86, 58, "#e23d48", 0.2], [92, 116, "#f6c945", 1.4], [97.5, 76, "#4fb4ff", 0.5]]
+        .map(([x, len, c, d], i) => `<span class="xm-hb" data-xm="hb" data-i="${i}" style="left:${x}%;--len:${len}px;color:${c};--d:${d}s"><span class="xm-hb-in">${XM_HANG_SVG}</span></span>`).join("") +   // (15.169) the click's ring on the inside, so the idle swing never restarts (a clicked bauble jumped)
+      `<div class="xm-sleigh" data-xm="sleigh"><div class="xm-bob">${XM_SLEIGH_SVG}</div></div>` +
+      `<div class="xm-ground">${XM_GROUND_SVG}</div><div class="xm-tree" data-xm="tree">${XM_TREE_SVG}</div><div class="xm-snowman" data-xm="snowman">${XM_SNOWMAN_SVG}</div><div class="xm-ginger" data-xm="ginger">${XM_GINGER_SVG}</div>` +
+      `<div class="xm-pile" data-xm="pile">${PRESENT_SVG}${PRESENT_SVG}${PRESENT_SVG}</div>`;
+    home.querySelector(".home-veil")?.after(scene);
+    const xd = (el, k) => { el.dataset.xm = k; return el; };
+    // the wordmark: a Santa hat on its q, and how many days are left under the greeting
+    const q = home.querySelector(".wordmark > span:not(.hw-o)");
+    if (q) q.prepend(xmEl("span", "xm-hatpin", `<span class="xm-hat" data-xm="hat">${XM_HAT_SVG}</span>`));
+    const greet = home.querySelector(".greet");
+    if (greet) greet.after(xd(xmEl("p", "xm-count", xmCountText()), "count"));
+    // the cards: snow along their tops, a wreath, holly, a stocking, candy canes; Tossups and Bonuses wrapped
+    const cards = [...home.querySelectorAll(".home-cards > .hcard")];
+    [...home.querySelectorAll(".home-inner .hcard")].forEach((c, i) => c.prepend(xd(xmEl("span", "xm-cap", xmCapSvg(c.getBoundingClientRect().width, i * 37 + 11)), "cap")));
+    if (cards[0]) cards[0].append(xd(xmEl("span", "xm-wreath", XM_WREATH_SVG), "wreath"));
+    if (cards[1]) cards[1].append(xd(xmEl("span", "xm-holly", XM_HOLLY_SVG), "holly"), xd(xmEl("span", "xm-canes", XM_CANE_SVG + XM_CANE_SVG), "canes"));
+    for (const b of home.querySelectorAll('.home-cards [data-go="practice-tossups"], .home-cards [data-go="practice-bonuses"]')) b.classList.add("xm-gift");
+    // (15.168) no advent calendar any more (the user asked for it gone, home page included)
+    // (15.167) the games' Christmas home, testers; (15.169) drawn with the page when the last visit was a tester's (the
+    // account, known later, keeps or removes it)
+    let early = false; try { early = document.documentElement.classList.contains("games-on") && !Account.known; } catch (e) { early = document.documentElement.classList.contains("games-on"); }
+    if (window.QBPlay && typeof canUseGames === "function" && (canUseGames() || early)) window.QBPlay.onAdvent(home);
+    _xmSnow = xmSnowStart(home);
+  }
+  xmWire(home);
+  if (!_xmHooked) {
+    _xmHooked = true;
+    let t = 0;
+    window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(() => { const l = document.querySelector(".xm-lights"); if (l) xmLightsFill(l); }, 150); });
+    window.QB?.on?.("screen:change", (e) => { if (_xmOn && (!e || e.name === "title" || e.name === "title-screen")) { { const a = document.getElementById("title-screen"); if (a && window.QBPlay && canUseGames()) window.QBPlay.onAdvent(a); } const c = document.querySelector(".xm-count"); if (c) c.textContent = xmCountText(); } });
+  }
+}
+// the light and dark switch during Christmas: the lights blink, the bells ring, the snow blows
+function xmSwitchFx() {
+  const r = document.documentElement;
+  r.classList.remove("xm-blink"); void r.offsetWidth; r.classList.add("xm-blink");
+  setTimeout(() => r.classList.remove("xm-blink"), 1300);
+  try { Sound.jingle(); } catch (e) {}
+  try { _xmSnow && _xmSnow.gust(); } catch (e) {}
+}
 let _seasonShown;
 function applySeasonTheme() {
   const ev = seasonNow(), on = seasonThemeOn(ev), root = document.documentElement;
   _seasonShown = ev;
   for (const e of SEASONS) root.classList.toggle(e.cls, on && e === ev);
-  hwLogos(on && ev === HW);
+  hwLogos(on && (ev === HW || ev === XM), ev === XM ? BAUBLE_SVG : PUMPKIN_SVG.replace('viewBox="0 0 24 24"', 'viewBox="2.2 1.6 19.6 20.4"'));
+  try { xmDecor(on && ev === XM); } catch (e) { console.error("christmas:", e); }
   const row = document.getElementById("ev-theme-row"), sel = document.getElementById("ev-theme");
   if (row) row.classList.toggle("hidden", !ev);
   if (sel && ev) { const o = [...sel.options].find((x) => x.value === "event"); if (o) o.textContent = ev.name; sel.value = on ? "event" : "default"; try { _syncSel(sel); } catch (e) {} }
   try { applyTheme(); syncScheme(); } catch (e) {}
+  try { xmPreviewSync(); } catch (e) {}
 }
+// (15.168) the testers' Christmas switch: on, Christmas now (and its theme); off, no Christmas, in December too
+function xmPreviewSync() {
+  const row = document.getElementById("xm-preview-row"), sw = document.getElementById("xm-preview");
+  const tester = typeof canUseGames === "function" && canUseGames();
+  if (row) row.classList.toggle("hidden", !tester);
+  if (sw) sw.checked = seasonNow() === XM && seasonThemeOn(XM);
+}
+document.getElementById("xm-preview")?.addEventListener("change", (e) => {
+  try { localStorage.setItem("qb-xm-preview", e.target.checked ? "1" : "0"); localStorage.setItem(XM.theme, e.target.checked ? "on" : "default"); } catch (er) {}
+  applySeasonTheme();
+  try { applyDefaultAppearance(); } catch (er) {}
+  xmPreviewSync();
+});
 document.getElementById("ev-theme")?.addEventListener("change", (e) => {
   const ev = seasonNow(); if (!ev) return;
   try { localStorage.setItem(ev.theme, e.target.value === "default" ? "default" : "on"); } catch (er) {}
@@ -13742,6 +14646,7 @@ function seasonFlash(host) {
   c.className = "ev-got";
   c.innerHTML = ev.svg + "<b>+1 " + ev.one + "</b>";
   host.appendChild(c);
+  if (ev === XM) { try { Sound.jingle(); } catch (e) {} }
 }
 window.qbEventMark = seasonMarkHtml;
 window.qbEventFlash = seasonFlash;
@@ -13755,15 +14660,24 @@ function seasonItemsOf(powers, ev) {
   if (e && Array.isArray(e.items)) return e.items;
   return ev === HW && powers && powers.event && Array.isArray(powers.event.pumpkins) ? powers.event.pumpkins : [];
 }
+// (15.169) with the games (testers), Christmas's presents count once Santa's mailroom ships them: null until known
+function achDescOf(ach) { return ach && ach.shipDesc && xmShipping() ? ach.shipDesc : ach && ach.desc; }
+const xmShipping = () => { try { return typeof canUseGames === "function" && canUseGames(); } catch (e) { return false; } };
+const xmShipped = () => (xmShipping() && typeof window._xmShipped === "number" ? window._xmShipped : null);
+function xmLoadShipped(then) {
+  if (!xmShipping() || !window.QBPlay || !window.QBPlay.loadMe) return;
+  window.QBPlay.loadMe().then((m) => { if (m && typeof m.shipped === "number" && m.shipped !== window._xmShipped) { window._xmShipped = m.shipped; if (then) then(); } }).catch(() => {});
+}
 // the profile's card for the running event: the count, the room, the board
 function seasonCardHtml(powers) {
   const ev = seasonNow();
   if (!ev) return "";
-  const n = seasonItemsOf(powers, ev).length, goal = ev.goal;
+  const ship = ev === XM && xmShipping(), shipped = xmShipped();
+  const n = ship ? shipped || 0 : seasonItemsOf(powers, ev).length, goal = ev.goal;
   return `<section class="ev-card" data-ev="${ev.key}"><span class="ev-card-ic">${ev.svg}</span>
-    <div class="ev-card-id"><div class="ev-card-top"><b>${ev.name}</b><span class="ev-card-n"><b class="num">${n}</b> of ${goal} ${ev.many}</span></div>
+    <div class="ev-card-id"><div class="ev-card-top"><b>${ev.name}</b><span class="ev-card-n"><b class="num">${ship && shipped == null ? "…" : n}</b> of ${goal} ${ev.many}${ship ? " shipped" : ""}</span></div>
       <div class="ev-card-bar"><div style="width:${Math.min(100, Math.round((n / goal) * 100))}%"></div></div>
-      <small>${n >= goal ? "Badge earned" : ev.how}. Ends ${ev.ends}.</small></div>
+      <small>${n >= goal ? "Badge earned" : ship ? "Power present tossups, then ship them by answering letters in Santa's Mailroom" : ev.how}. Ends ${ev.ends}.</small></div>
     <div class="ev-card-act"><button type="button" class="btn btn-sm" id="ev-room">${ev.roomName}</button><button type="button" class="btn btn-sm" id="ev-board">Leaderboard</button></div></section>`;
 }
 function wireSeasonCard(container) {
@@ -13774,9 +14688,9 @@ function wireSeasonCard(container) {
 }
 // each event's badge, for its goal (also on other players' profiles)
 const seasonEmblem = (ev, size) => emblemSvg({ level: 8, metal: ev.metal, hue: ev.hue, inner: ev.svg, ribbon: "2026", size });
-function seasonBadgesHtml(powers) {
-  return SEASONS.filter((ev) => Date.now() >= ev.start).map((ev) => {
-    const n = seasonItemsOf(powers, ev).length;
+function seasonBadgesHtml(powers, own) {
+  return SEASONS.filter((ev) => Date.now() >= ev.start || (ev === XM && seasonNow() === XM)).map((ev) => {
+    const n = own !== false && ev === XM && xmShipping() ? xmShipped() || 0 : seasonItemsOf(powers, ev).length;
     return n >= ev.goal ? `<button type="button" class="tr-emb ev-emb" data-badge="ev:${ev.key}" data-extra="${n}" title="${ev.label}, ${n} ${ev.many}" aria-label="${ev.label} badge">${seasonEmblem(ev, 62)}<span class="tr-emb-name">${ev.label}</span></button>` : "";
   }).join("");
 }
@@ -13848,7 +14762,7 @@ function wireAchievementCards(container, ctx) {
   if (!container || container._achWired) return;
   container._achWired = true;
   container.addEventListener("click", (e) => {
-    const card = e.target.closest?.(".achievement-card[data-ach]");
+    const card = e.target.closest?.(".achievement-card[data-ach], .pf-show-item[data-ach]");   // (15.167 the profile's showcase)
     if (!card || !container.contains(card)) return;
     const id = card.dataset.ach, c = typeof ctx === "function" ? ctx() : ctx;
     const ach = ACHIEVEMENT_LIST.find((a) => String(a.id) === id) || ((c && c.pluginAchs) || []).find((p) => String(p.id) === id);
@@ -13859,8 +14773,10 @@ function openAchievementDetail(ach, ctx) {
   document.getElementById("ach-detail")?.remove();
   const data = (ctx.achData && ctx.achData[ach.id]) || (ach.earned != null ? { earned: ach.earned, progress: ach.progress } : { earned: false, progress: 0 });
   const earned = !!data.earned, thr = ach.threshold || 1, prog = Math.min(data.progress || 0, thr);
-  const mystery = ach.type === "cat_specific" && !earned;
-  const name = mystery ? "??? Mystery ???" : ach.name, desc = mystery ? "A secret achievement." : (ach.desc || "");
+  const mystery = (ach.type === "cat_specific" || ach.hidden) && !earned;
+  const name = mystery ? (ach.hidden ? "Hidden achievement" : "??? Mystery ???") : ach.name, desc = mystery ? (ach.hidden ? "It shows what it is once you earn it." : "A secret achievement.") : (achDescOf(ach) || "");
+  const games = typeof canUseGames === "function" && canUseGames(), rare = games && window._achRarity ? window._achRarity[ach.id] : null;
+  const pinned = games && Array.isArray(window._achShowcase) && window._achShowcase.includes(ach.id);
   const sec = (title, body) => body ? `<section class="achd-sec"><h3>${title}</h3>${body}</section>` : "";
   const chips = (items) => `<div class="achd-chips">${items.map(([t, on]) => `<span class="achd-chip${on ? " on" : ""}">${on ? ic("check", 12) : ""}${escapeHtml(t)}</span>`).join("")}</div>`;
   let how = "", what = "", mine = "";
@@ -13873,6 +14789,8 @@ function openAchievementDetail(ach, ctx) {
     if (best) mine = `<p>Your best day was <b class="num">${(best.questions || 0).toLocaleString()}</b> questions on ${escapeHtml(best.date || "")}.</p>`;
   } else if (ach.type === "cat_specific") {
     how = mystery ? "<p>Keep playing to find out.</p>" : `<p>Answer ${thr.toLocaleString()} questions in ${achList(ach.path || ach.category).map((x) => escapeHtml(achPathLabel(x))).join(" and ")}.</p>`;
+  } else if (ach.type === "answer_power" && mystery) {
+    how = "<p>Keep playing. It shows what it is once you earn it.</p>";
   } else if (ach.type === "answer_power") {
     const topics = achList(ach.topic), groups = achGroups(ach), mode = ach.count || "questions";
     const within = ach.within === "*" ? [] : achList(ach.within || achCatOf(ach));
@@ -13910,10 +14828,12 @@ function openAchievementDetail(ach, ctx) {
           <span class="achd-state${earned ? " on" : ""}">${earned ? "Earned" : `<span class="num">${prog.toLocaleString()} / ${thr.toLocaleString()}</span>`}</span>
         </div>
         ${earned ? "" : `<div class="achievement-bar achd-bar"><div class="achievement-bar-fill" style="width:${Math.min(100, Math.round((prog / thr) * 100))}%"></div></div>`}
-        ${sec("How to get it", how)}
-        ${sec(ach.type === "answer_power" ? (achGroups(ach).length ? "What counts" : "Topic") : "", what)}
-        ${sec(ach.type === "cat" ? "Your top categories" : "Your progress", mine)}
+        ${sec("How to Get It", how)}
+        ${sec(ach.type === "answer_power" ? (achGroups(ach).length ? "What Counts" : "Topic") : "", what)}
+        ${sec(ach.type === "cat" ? "Your Top Categories" : "Your Progress", mystery ? "" : mine)}
+        ${rare != null ? `<p class="achd-fine achd-rare">${ic("users", 12)}${rare < 1 ? "Under 1%" : rare + "%"} of players have it.</p>` : ""}
       </div>
+      ${games && earned && !ach.source ? `<div class="modal-foot"><span class="spacer"></span><button type="button" class="btn${pinned ? "" : " btn-primary"}" id="achd-pin">${ic("star", 14)}${pinned ? "Take off your profile" : "Show on your profile"}</button></div>` : ""}
     </div>`;
   const close = () => { document.removeEventListener("keydown", onKey, true); animateRemove(el); };
   const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } };
@@ -13921,9 +14841,25 @@ function openAchievementDetail(ach, ctx) {
   el.addEventListener("click", (ev) => { if (ev.target === el) close(); });
   document.body.appendChild(el);
   el.querySelector("#achd-x").onclick = close;
+  // (15.167) testers: up to three achievements on the profile card
+  const pin = el.querySelector("#achd-pin");
+  if (pin) pin.onclick = async () => {
+    const cur = Array.isArray(window._achShowcase) ? window._achShowcase.slice() : [];
+    const next = cur.includes(ach.id) ? cur.filter((x) => x !== ach.id) : [ach.id, ...cur].slice(0, 3);
+    pin.disabled = true;
+    try { const r = await API.post("/api/play/showcase", { ids: next }); window._achShowcase = (r && r.showcase) || next; } catch (e) {}
+    close(); if (document.querySelector("#player-screen.active")) loadPlayer(true);
+  };
   try { el.querySelector(".ach-modal").focus({ preventScroll: true }); } catch (e) {}
 }
 
+// (15.167) testers: the three achievements picked for the profile card
+function achShowcaseHtml(achData) {
+  if (!(typeof canUseGames === "function" && canUseGames()) || !Array.isArray(window._achShowcase) || !window._achShowcase.length) return "";
+  const list = window._achShowcase.map((id) => ACHIEVEMENT_LIST.find((a) => a.id === id)).filter((a) => a && achData[a.id] && achData[a.id].earned);
+  if (!list.length) return "";
+  return `<div class="pf-show" aria-label="Showcase">${list.map((a) => `<button type="button" class="pf-show-item" data-ach="${escapeHtml(a.id)}" title="${escapeHtml(a.name)}">${achievementIconHTML(a)}<span>${escapeHtml(a.name)}</span></button>`).join("")}</div>`;
+}
 function buildAchievementHTML(achData, totalQ, powers, negs, pluginAchs) {
   if (!achData || Object.keys(achData).length === 0) {
     return '<div class="text-muted">No achievements yet</div>';
@@ -13955,7 +14891,7 @@ function buildAchievementHTML(achData, totalQ, powers, negs, pluginAchs) {
     if (!ev) continue;
     const live = ev === evNow, list = ACHIEVEMENT_LIST.filter((a) => a.event === ev.label && achData[a.id] && (live || achData[a.id].earned));
     if (!list.length) continue;
-    html += `<div class="achievement-section-title">${escapeHtml(ev.label)}${live ? " · limited" : ""}</div>`;
+    html += `<div class="achievement-section-title">${escapeHtml(ev.label)}${live ? " · Limited" : ""}</div>`;
     html += group("ev:" + ev.label, live ? "Until " + ev.ends : "Earned during the event", list.map((a) => [a, achData[a.id]]), false);
   }
   html += '<div class="achievement-section-title">Global</div>';
@@ -13964,7 +14900,7 @@ function buildAchievementHTML(achData, totalQ, powers, negs, pluginAchs) {
     html += group("g:" + type, label, list, false);
   }
 
-  const apAchs = ACHIEVEMENT_LIST.filter(a => a.type === "answer_power" && !a.event);
+  const apAchs = ACHIEVEMENT_LIST.filter(a => a.type === "answer_power" && !a.event && !a.hidden);
   if (apAchs.length) {
     html += '<div class="achievement-section-title">Answer Powers</div>';
     for (const [prefix, label] of AP_CATEGORY_PREFIXES) {
@@ -13975,6 +14911,8 @@ function buildAchievementHTML(achData, totalQ, powers, negs, pluginAchs) {
     html += group("ap:other", "Other", other.map((a) => [a, achData[a.id]]), true);
   }
 
+  // (15.167) the hidden ones, testers only: a mystery until earned
+  { const hid = ACHIEVEMENT_LIST.filter((a) => a.hidden && achData[a.id]); if (hid.length) { html += '<div class="achievement-section-title">Hidden</div>'; html += group("hidden", "Found by playing", hid.map((a) => [a, achData[a.id]]), false); } }
   if (Array.isArray(pluginAchs) && pluginAchs.length) {
     const bySource = {};
     for (const p of pluginAchs) {
@@ -14181,11 +15119,11 @@ function showNextAchievementPopup() {
     el.className = "ach-popup";
     el.setAttribute("role", "status");
     el.innerHTML = `
-      <div class="ach-popup-icon">${achievementIconHTML(ach, "ach-popup-icon-inner")}</div>
+      <div class="ach-popup-icon">${ach.popIcon || achievementIconHTML(ach, "ach-popup-icon-inner")}</div>
       <div class="ach-popup-text">
-        <div class="ach-popup-title">Achievement unlocked</div>
+        <div class="ach-popup-title">${escapeHtml(ach.popTitle || "Achievement Unlocked")}</div>
         <div class="ach-popup-name">${escapeHtml(ach.name || "")}</div>
-        <div class="ach-popup-desc">${escapeHtml(ach.desc || "")}</div>
+        <div class="ach-popup-desc">${escapeHtml(ach.popTitle ? ach.desc || "" : achDescOf(ach) || "")}</div>
       </div>
       <div class="ach-popup-bar" style="animation-duration:${ACH_POPUP_MS}ms"></div>`;
     stack.appendChild(el);
@@ -14259,6 +15197,17 @@ const ACHIEVEMENT_LIST = [
   {id:"tg26-harvest",name:"Harvest Home",desc:"Power on 3 questions about food or farming",type:"answer_power",threshold:3,topic:["Pop Culture > Other > Pop Culture Other Any Time > Food & Drink","Pop Culture > Other > Pop Culture Other Modern > Food & Drink","Science > Other Science > Agriculture, Fisheries & Veterinary Science"],during:TG_WIN,event:"Thanksgiving 2026",icon:"穫"},
   {id:"tg26-grain",name:"Bountiful",desc:"Power on a harvest god (Demeter, Ceres, Freyr …)",type:"answer_power",threshold:1,answers:["demeter","ceres","freyr","inari","centeotl","chicomecoatl","triptolemus","pomona","ops","renenutet","xipe totec","dagon","annapurna","shennong","kotharu"],within:"*",during:TG_WIN,event:"Thanksgiving 2026",icon:"穀"},
   {id:"tg26-feast",name:"Cornucopia",desc:"Power on 3 of corn, potatoes, rice and bread",type:"answer_power",threshold:3,count:"targets",answers:[["maize","corn","zea mays","maize corn"],["potato","potatoes","solanum tuberosum"],["rice","oryza sativa"],["bread"]],within:"*",during:TG_WIN,event:"Thanksgiving 2026",icon:"豊"},
+  // Christmas 2026 (15.165): presents (present tossups powered during it) and powers inside its window
+  {id:"xm26-present12",name:"Stocking Stuffer",desc:"Collect 12 presents (power 12 present tossups)",type:"candy",ev:"christmas",threshold:12,during:XM_WIN,event:"Christmas 2026",svg:PRESENT_SVG,icon:"礼"},
+  {id:"xm26-present25",name:"Christmas Morning",desc:"Collect 25 presents",shipDesc:"Ship 25 presents from Santa's Mailroom",ship:true,type:"candy",ev:"christmas",threshold:25,during:XM_WIN,event:"Christmas 2026",svg:XMTREE_SVG,icon:"贈"},
+  {id:"xm26-carol",name:"Bah, Humbug",desc:"Power on A Christmas Carol, Scrooge or Dickens",type:"answer_power",threshold:1,answers:["a christmas carol","christmas carol","ebenezer scrooge","scrooge","@charles dickens","dickens"],within:"*",during:XM_WIN,event:"Christmas 2026",icon:"讃"},
+  {id:"xm26-nutcracker",name:"Sugar Plum",desc:"Power on The Nutcracker or Tchaikovsky",type:"answer_power",threshold:1,answers:["the nutcracker","nutcracker","the nutcracker and the mouse king","nutcracker suite","@pyotr ilyich tchaikovsky","tchaikovsky","peter ilyich tchaikovsky"],within:"*",during:XM_WIN,event:"Christmas 2026",icon:"桃"},
+  {id:"xm26-magi",name:"We Three Kings",desc:"Power on the Magi or their gifts of gold, frankincense and myrrh",type:"answer_power",threshold:1,answers:["magi","the magi","biblical magi","three wise men","wise men","three kings","melchior","balthasar","caspar","the gift of the magi","gift of the magi","gold","frankincense","myrrh"],within:"*",during:XM_WIN,event:"Christmas 2026",icon:"賢"},
+  {id:"xm26-nick",name:"Jolly Old Saint Nick",desc:"Power on Saint Nicholas, Santa Claus or reindeer",type:"answer_power",threshold:1,answers:["santa claus","santa","saint nicholas","st nicholas","nicholas of myra","sinterklaas","father christmas","kris kringle","reindeer","caribou","rangifer tarandus","north pole"],within:"*",during:XM_WIN,event:"Christmas 2026",icon:"鹿"},
+  {id:"xm26-nativity",name:"O Little Town",desc:"Power on Bethlehem, the Nativity or Christmas",type:"answer_power",threshold:1,answers:["bethlehem","nativity","the nativity","nativity of jesus","birth of jesus","the birth of jesus","nativity scene","christmas","christmas day","christmas eve"],within:"*",during:XM_WIN,event:"Christmas 2026",icon:"聖"},
+  {id:"xm26-messiah",name:"Hallelujah",desc:"Power on Handel or his Messiah",type:"answer_power",threshold:1,answers:["messiah","handel's messiah","@george frideric handel","handel","george frederick handel"],within:"*",during:XM_WIN,event:"Christmas 2026",icon:"祝"},
+  {id:"xm26-winter",name:"Let It Snow",desc:"Power on 3 of snow, ice, glaciers and winter",type:"answer_power",threshold:3,count:"targets",answers:[["snow","snowflake","snowflakes","snowfall"],["ice","water ice","ice ih"],["glacier","glaciers"],["winter","winter solstice"]],within:"*",during:XM_WIN,event:"Christmas 2026",icon:"冬"},
+  {id:"xm26-evergreen",name:"O Tannenbaum",desc:"Power on an evergreen or a Christmas plant (pine, cedar, gymnosperms, holly, ivy, mistletoe …)",type:"answer_power",threshold:1,answers:["gymnosperm","gymnosperms","fir","firs","fir tree","abies","pine","pines","pine tree","pinus","spruce","spruces","picea","cedar","cedars","cedrus","juniper","junipers","juniperus","yew","taxus","cypress","larch","hemlock","conifer","conifers","pinophyta","holly","ilex","ivy","hedera","mistletoe","viscum album","poinsettia","evergreen","christmas tree"],within:"*",during:XM_WIN,event:"Christmas 2026",icon:"樅"},
   // ── topic achievements (14.87): a topic of the category tree, or a list of answers (see the ACH-ENGINE) ──
   {id:"ap-lit-mobydih",name:"Moby Dih",desc:"Power on Moby-Dick or Herman Melville",type:"answer_power",threshold:1,answers:["moby dick","@herman melville"],icon:"鯨"},
   {id:"ap-lit-hope",name:"Hope is the Thing with Feathers",desc:"Power on an Emily Dickinson question",type:"answer_power",threshold:1,answers:["@emily dickinson"],icon:"羽"},
@@ -14722,8 +15671,82 @@ function clampDualRange(lo, hi) {
   hi.addEventListener("input", () => apply(hi));
 }
 
-function loadingBarHtml(label) {
-  return `<div class="qb-loading"><div class="qb-loadbar"><div class="qb-loadbar-fill"></div></div><span>${escapeHtml(label || "Loading…")}</span></div>`;
+// (15.169) what's still waiting on an answer shows outlines of rows (SKEL below), not a bar and a "Loading" line
+function loadingBarHtml() {
+  return SKEL.rows(6);
+}
+// ── (15.169) Outlines while a page's answer is on its way, never a "Loading" line ──
+// Each is the page's own markup (its rows, cards, tiles and tabs, by their own classes, so the sizes are the real ones)
+// with grey bars where the words and numbers go (ui.css .sk); the page draws over it when the answer comes. The bars'
+// widths vary the way text does, the same each time (no jumping between two draws).
+const SK_W = [88, 64, 92, 72, 81, 56, 95, 68, 77, 60];
+const skw = (i, scale = 1) => Math.round(SK_W[((i % SK_W.length) + SK_W.length) % SK_W.length] * scale) + "%";
+const skBar = (w, cls) => `<span class="sk${cls ? " " + cls : ""}" style="width:${w}"></span>`;
+const skLines = (n, seed = 0, last = 0.55) => Array.from({ length: n }, (_, k) => skBar(k === n - 1 && n > 1 ? skw(seed + k, last) : skw(seed + k), "sk-line")).join("");
+const skRepeat = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join("");
+const SKEL = {
+  // question cards (Search, Starred, a packet): the card's head, its text, its tags
+  qcards: (n = 4) => skRepeat(n, (i) => `<div class="qcard expanded sk-card" aria-hidden="true"><div class="qcard-head"><div class="qcard-title">${skBar(skw(i, 0.34), "sk-t")}${skBar("112px", "sk-s")}</div></div>` +
+    `<div class="qcard-body">${skLines(6, i)}${skBar(skw(i + 4, 0.4), "sk-line")}<div class="sk-chips">${skBar("110px", "sk-chip")}${skBar("150px", "sk-chip")}${skBar("96px", "sk-chip")}${skBar("132px", "sk-chip")}</div></div>` +
+    `<div class="qcard-tags qmeta-row">${skBar("92px", "sk-chip")}${skBar("128px", "sk-chip")}${skBar("74px", "sk-chip")}</div></div>`),
+  // the Database's list rows: sets (name, year, level) and frequency (rank, answer, bar, count)
+  sets: (n = 14) => skRepeat(n, (i) => `<div class="list-row db-row sk-card" aria-hidden="true"><span class="lr-name">${skBar(skw(i, 0.42))}</span><span class="badge year-badge sk-badge">${skBar("4ch")}</span><span class="lr-diff">${skBar(skw(i + 3, 1.1))}</span></div>`),
+  freq: (n = 14) => `<div class="list freq-list">` + skRepeat(n, (i) => `<div class="list-row sk-card" aria-hidden="true"><span class="lr-rank">${skBar("2ch")}</span><span class="lr-ans">${skBar(skw(i, 0.3))}</span><span class="freq-bar"><span style="width:${Math.max(8, 100 - i * 6)}%"></span></span><span class="lr-count">${skBar("3ch")}</span></div>`) + `</div>`,
+  // people (Leaderboards, Friends): rank, picture, name and handle, four numbers
+  people: (n = 8, cls = "lb-row", rank = "lb-rank") => skRepeat(n, (i) => `<div class="${cls} sk-card" aria-hidden="true"><span class="${rank} num">${skBar("1.6ch")}</span><span class="fr-av sk-av"></span>` +
+    `<span class="fr-name">${skBar(skw(i, 0.36), "sk-t")}<small>${skBar("9ch")}</small></span>` + skRepeat(4, () => `<span class="fr-stat"><b class="num">${skBar("3.2ch")}</b><small>${skBar("3ch")}</small></span>`) + `<span class="fr-act"></span></div>`),
+  // a page's row of tabs or chips
+  tabs: (n = 3, cls = "db-tab") => skRepeat(n, (i) => `<span class="${cls} sk-tab" aria-hidden="true">${skBar(64 + ((i * 23) % 40) + "px")}</span>`),
+  // plain rows (a list, the admins' tables): a line and a number
+  rows: (n = 6) => `<div class="sk-rows" aria-hidden="true">` + skRepeat(n, (i) => `<div class="sk-row">${skBar(skw(i, 0.5))}<span class="spacer"></span>${skBar("5ch")}</div>`) + `</div>`,
+  // the category picker's tree
+  tree: (n = 12) => `<div class="sk-tree" aria-hidden="true">` + skRepeat(n, (i) => `<div class="sk-row" style="padding-left:${(i % 4 === 0 ? 0 : 18)}px">${skBar("14px", "sk-box")}${skBar(skw(i, 0.38))}<span class="spacer"></span>${skBar("5ch")}</div>`) + `</div>`,
+  // Statistics: Overview's numbers, the graph, the tossups (15.169: their titles and labels as they'll be, the numbers
+  // as outlines)
+  stats: () => `<div class="stats-section sk-card" aria-hidden="true"><div class="stats-section-title">Overview</div><div class="stats-grid">` +
+    ["Questions", "Points", "Per question", "Tossup accuracy", "PPB", "Power rate"].map((l) => `<div class="stat-card"><div class="stat-card-value">${skBar("4ch", "sk-big")}</div><div class="stat-card-label">${l}</div></div>`).join("") + `</div></div>` +
+    `<div class="stats-section sk-card" aria-hidden="true"><div class="stats-section-title">Graph</div><div class="sk sk-block" style="height:300px"></div></div>` +
+    `<div class="stats-section sk-card" aria-hidden="true"><div class="stats-section-title">Tossups</div><div class="stats-grid">` +
+    ["Powers (15)", "Correct (10)", "Negs (-5)", "Celerity"].map((l) => `<div class="stat-card"><div class="stat-card-value">${skBar("3ch", "sk-big")}</div><div class="stat-card-label">${l}</div></div>`).join("") + `</div></div>`,
+  // Profile: the card, four numbers, the achievements
+  // (15.169: the name and handle as they are here, the tiles' words)
+  player: () => {
+    const name = String((typeof state !== "undefined" && state.username) || "").trim(), h = typeof Account !== "undefined" && Account.user && Account.user.handle ? "@" + Account.user.handle : "";
+    return `<div class="pf-page sk-page" aria-hidden="true"><section class="pf-card"><span class="pf-avatar">${escapeHtml((name[0] || "?").toUpperCase())}</span><div class="pf-id"><div class="pf-name-row">${name ? `<span class="pf-name">${escapeHtml(name)}</span>` : skBar("12ch", "sk-t sk-name")}</div><small class="pf-sub">${h ? escapeHtml(h) : skBar("8ch")}</small></div></section>` +
+      `<div class="pf-tiles">` + ["questions", "powers", "negs", "sessions"].map((l) => `<div class="pf-tile"><b class="num">${skBar("3ch", "sk-big")}</b><span>${l}</span></div>`).join("") + `</div>` +
+      `<section class="pf-ach"><div class="pf-ach-head"><h2 class="eyebrow">Achievements</h2></div><div class="sk-grid">` + skRepeat(12, () => `<div class="sk sk-tile"></div>`) + `</div></section></div>`;
+  },
+  // Trials: the grid of cards (emblem, name, level, bar)
+  // (15.169: the intro and the categories' names as they'll be, outlines for the levels and XP)
+  trials: (n = 12) => {
+    const cats = typeof TRIAL_CATS !== "undefined" && TRIAL_CATS.length ? TRIAL_CATS : null;
+    return `<div class="pf-page tr-page sk-page" aria-hidden="true"><p class="tr-intro">Power every tossup at a level to unlock the next. A subcategory trial is five tossups.</p><section class="pf-trials"><div class="pf-ach-head"><h2 class="eyebrow">Trials</h2><span class="pf-ach-n tr-total">${skBar("5ch")} XP</span></div><div class="tr-grid">` +
+      skRepeat(cats ? cats.length : n, (i) => `<span class="tr-card sk-card"${cats ? ` style="--hue:${trialHue(cats[i][0])}"` : ""}><span class="tr-card-emb"><span class="sk sk-av" style="width:40px;height:40px"></span></span><span class="tr-name">${cats ? escapeHtml(cats[i][1]) : skBar(skw(i, 0.7))}</span><span class="tr-lv">${skBar("7ch")}</span><span class="tr-meta">${skBar("8ch")}</span><span class="tr-prog"></span><span class="tr-pips"></span></span>`) + `</div></section></div>`;
+  },
+  // Streaks: the three cards, then the year's calendar
+  streaks: () => `<div class="stk-page sk-page" aria-hidden="true"><div class="stk-cards">` + `<div class="fr-card stk-now sk-stk-card">${skBar("6ch", "sk-big")}<small class="stk-sub"><b>Current streak</b></small>${skBar("12ch")}</div>` +
+    ["best streak", "days practiced", "questions"].map((l) => `<div class="fr-card stk-stat sk-stk-card"><b class="num">${skBar("3ch", "sk-big")}</b><small>${l}</small></div>`).join("") + `</div>` +
+    `<div class="fr-card stk-chart"><div class="sk-row" style="border:0">${skBar("24ch", "sk-t")}<span class="spacer"></span>${skBar("150px", "sk-btn")}</div><div class="sk sk-block" style="height:145px;margin:14px 0 24px"></div>${skBar("26ch", "sk-t")}<div class="sk-row" style="border:0;gap:32px">${skRepeat(5, () => skBar("6ch", "sk-big"))}</div></div></div>`,
+  // Lessons: its packs as cards
+  cards: (n = 8) => `<div class="sk-page" aria-hidden="true"><div class="sk-row">${skBar("14ch", "sk-t")}</div><div class="sk-grid sk-grid-lg">` + skRepeat(n, (i) => `<div class="sk-cardbox">${skBar("100%", "sk-block sk-pic")}${skBar(skw(i, 0.7), "sk-t")}${skLines(2, i)}</div>`) + `</div></div>`,
+  // a question opened in a row (Statistics' question history)
+  question: () => `<div class="sk-q" aria-hidden="true">${skLines(4, 2)}${skBar("30%", "sk-line")}</div>`,
+};
+// the Leaderboards and Friends pages as they'll stand: their tabs and rows
+// (15.169) the page's own bar (its kinds, Global, the periods: the same for everyone) and outlines of the rows only
+function skelLeaderboards() {
+  const periods = lbPeriods().map(([k, l]) => `<button type="button" aria-pressed="${_lb.period === k}" disabled>${l}</button>`).join("");
+  return `<div class="lb-page">` + (window.QBClubs ? `<div class="lb-bar lb-kind-bar">${lbKindSeg()}</div>` : "") +
+    `<div class="lb-bar"><div class="db-tabs lb-tabs"><button type="button" class="db-tab active" disabled>Global</button></div><div class="seg lb-periods" role="group" aria-label="Period">${periods}</div></div>` +
+    `<div class="fr-list lb-board sk-page" aria-hidden="true">${SKEL.people(10)}</div></div>`;
+}
+// (15.169) your own part as it will be (your username, the friend link, the box to add one: all known here), and
+// outlines of the friends' rows; what's typed in the box stays when the list comes (paintFriends)
+function skelFriends() {
+  const h = (Account.user && Account.user.handle) || "";
+  return `<div class="fr-page"><section class="fr-card fr-top"><div class="fr-me">Your username <b>@${escapeHtml(h)}</b><button type="button" class="btn btn-ghost btn-icon btn-sm" disabled aria-label="Copy your username">${ic("copy", 15)}</button><button type="button" class="btn btn-sm fr-link" disabled>${ic("link", 15)}Friend link</button></div>` +
+    `<form class="fr-add" onsubmit="return false"><input class="mode-input" id="fr-handle" placeholder="Their username" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="21"><button type="submit" class="btn btn-primary" disabled>Add friend</button></form><div class="fr-msg" role="status"></div></section>` +
+    `<section class="fr-sec"><h2 class="eyebrow">This Week</h2><div class="fr-list fr-board sk-page" aria-hidden="true">${SKEL.people(4, "fr-row", "fr-rank")}</div></section></div>`;
 }
 
 let _dbPage = 0;
@@ -14973,7 +15996,7 @@ async function performDbSearch(opts) {
 
   const entry = dbFetchPage(keyFor(_dbPage), urlsFor(_dbPage));
   // A cached page renders at once; otherwise show the bar only if it takes a moment.
-  const barT = entry.ms != null ? null : setTimeout(() => { if (seq === _dbSearchSeq) container.innerHTML = loadingBarHtml(tokens.length ? "Searching…" : "Loading questions…"); }, 90);
+  const barT = entry.ms != null ? null : setTimeout(() => { if (seq === _dbSearchSeq) container.innerHTML = SKEL.qcards(4); }, 90);
   if (entry.ms == null) container.classList.add("db-loading");
   const hl = (el) => { if (tokens.length) highlightTerms(el, match === "phrase" ? [tokens.join(" "), ...tokens] : tokens, { prefix }); };
   // Tossups and bonuses are separate queries: unless a sort mixes them, the
@@ -14986,7 +16009,7 @@ async function performDbSearch(opts) {
       clearTimeout(barT);
       container.classList.remove("db-loading");
       container.innerHTML = '<div class="db-sec" data-sec="t">' + t.rows.map((r) => renderSearchResult(r, "search")).join("") + "</div>" +
-        '<div class="db-sec db-sec-wait" data-sec="b">' + loadingBarHtml("Loading bonuses…") + "</div>";
+        '<div class="db-sec db-sec-wait" data-sec="b">' + SKEL.qcards(2) + "</div>";
       hl(container.querySelector('[data-sec="t"]'));
       early = true;
     }, () => {});
@@ -15089,6 +16112,21 @@ function renderSearchResult(q, where) {
 }
 
 let _dbSets = null;
+// (15.169) the set list this browser had (kept between visits): Sets opens on it at once, and takes the server's
+// when it differs (a new question database)
+function dbSetsKept() {
+  if (_dbSets) return _dbSets;
+  const k = API.peek("/api/sets");
+  if (!k || !Array.isArray(k.sets) || !k.sets.length) return null;
+  _dbSets = k.sets;
+  const was = JSON.stringify(k.sets);
+  API.fetchRead("/api/sets").then((d) => {
+    if (!d || !Array.isArray(d.sets) || JSON.stringify(d.sets) === was) return;
+    _dbSets = d.sets;
+    document.getElementById("db-set-search")?.dispatchEvent(new Event("input"));   // the list as it shows now, redrawn
+  }).catch(() => {});
+  return _dbSets;
+}
 async function getDbSets() {
   if (!_dbSets) { try { _dbSets = (await API.get("/api/sets")).sets || []; } catch (e) { _dbSets = []; } }
   return _dbSets;
@@ -15221,39 +16259,56 @@ function dbBrowseBack() {
 async function renderSetsTab() {
   _dbBrowse = null;
   const c = document.getElementById("db-content"); if (!c) return;
-  c.innerHTML = '<div class="db-page">' + loadingBarHtml("Loading sets…") + "</div>";
-  if (!_dbSets) { try { _dbSets = (await API.get("/api/sets")).sets || []; } catch { _dbSets = []; } }
+  // (15.169) the page itself at once: its filter box, and outlines of the rows only while there's no list yet
+  dbSetsKept();
+  if (!_dbSets) {
+    c.innerHTML = '<div class="db-page"><div class="db-toolbar">' + `<label class="ifield" style="max-width:420px">${ic("search", 15)}<input type="text" id="db-set-search" placeholder="Filter sets…" autocomplete="off" aria-label="Filter sets"></label>` + '<span class="spacer"></span>' + skBar("7ch") + '</div><div class="list db-browse">' + SKEL.sets(14) + "</div></div>";
+    try { _dbSets = (await API.get("/api/sets")).sets || []; } catch { _dbSets = []; }
+    if (state.dbTab !== "sets" || _dbBrowse || !c.contains(document.getElementById("db-set-search"))) return;   // gone elsewhere meanwhile
+  }
+  const was = document.getElementById("db-set-search"), typed = was ? was.value : "", focused = was && document.activeElement === was;
   c.innerHTML =
     '<div class="db-page">' +
       `<div class="db-toolbar"><label class="ifield" style="max-width:420px">${ic("search", 15)}<input type="text" id="db-set-search" placeholder="Filter sets…" autocomplete="off" aria-label="Filter sets"></label><span class="spacer"></span><span class="tile-n" id="db-set-n"></span></div>` +
       '<div class="list db-browse" id="db-set-list"></div>' +
     "</div>";
   tipInto(c.querySelector(".db-page"), "sets");
-  // every set is listed (~700 rows); content-visibility keeps it cheap to draw
+  // every set is listed (~700 rows); content-visibility keeps it cheap to draw. (15.169) The first screenful is drawn
+  // in the click's frame and the rest just after (all of them at once held the page's first frame 250 ms); the rows'
+  // clicks are the list's (one listener, not two a row)
+  const row = (s) => `<div class="list-row clickable db-row" data-set="${escapeHtml(s.name)}" data-ahead="${escapeHtml("/api/packets-for-set?setName=" + encodeURIComponent(s.name))}"><span class="lr-name">${escapeHtml(s.name)}</span>${yearBadgeHtml(s.year)}<span class="lr-diff">${escapeHtml(DIFF_FULL[s.difficulty] || "")}</span></div>`;
+  let drawGen = 0;
   const render = () => {
     const term = (document.getElementById("db-set-search").value || "").toLowerCase();
     const list = _dbSets.filter((s) => !term || (s.name || "").toLowerCase().includes(term));
     const n = document.getElementById("db-set-n"); if (n) n.textContent = list.length.toLocaleString() + " sets";
-    document.getElementById("db-set-list").innerHTML = list.map((s) =>
-      `<div class="list-row clickable db-row" data-set="${escapeHtml(s.name)}" data-ahead="${escapeHtml("/api/packets-for-set?setName=" + encodeURIComponent(s.name))}"><span class="lr-name">${escapeHtml(s.name)}</span>${yearBadgeHtml(s.year)}<span class="lr-diff">${escapeHtml(DIFF_FULL[s.difficulty] || "")}</span></div>`
-    ).join("") || '<div class="db-empty" style="border:0">No sets</div>';
-    aheadIn(document.getElementById("db-set-list"));   // (15.164) the packets of the sets in view
-    document.querySelectorAll("#db-set-list .db-row").forEach((r) => {
-      r.addEventListener("click", () => openSet(r.dataset.set));
-      r.addEventListener("contextmenu", (ev) => {
-        if (!window.QB?.contextMenu) return;
-        ev.preventDefault();
-        const s = r.dataset.set;
-        window.QB.contextMenu(ev.clientX, ev.clientY, [
-          { label: "Open set", onClick: () => openSet(s) },
-          { sep: true },
-          { label: "Play tossups (whole set)", onClick: () => playSetPacket(s, "", false) },
-          { label: "Play bonuses (whole set)", onClick: () => playSetPacket(s, "", true) },
-        ], { title: s });
-      });
-    });
+    const host = document.getElementById("db-set-list"), gen = ++drawGen, FIRST = 60;
+    host.innerHTML = list.slice(0, FIRST).map(row).join("") || '<div class="db-empty" style="border:0">No sets</div>';
+    aheadIn(host);   // (15.164) the packets of the sets in view
+    if (list.length > FIRST) requestAnimationFrame(() => setTimeout(() => {
+      if (gen !== drawGen || !host.isConnected) return;
+      host.insertAdjacentHTML("beforeend", list.slice(FIRST).map(row).join(""));
+      aheadIn(host);
+    }, 0));
   };
-  document.getElementById("db-set-search").addEventListener("input", render);
+  const listEl = document.getElementById("db-set-list");
+  listEl.addEventListener("click", (ev) => { const r = ev.target.closest(".db-row[data-set]"); if (r) openSet(r.dataset.set); });
+  listEl.addEventListener("contextmenu", (ev) => {
+    const r = ev.target.closest(".db-row[data-set]");
+    if (!r || !window.QB?.contextMenu) return;
+    ev.preventDefault();
+    const s = r.dataset.set;
+    window.QB.contextMenu(ev.clientX, ev.clientY, [
+      { label: "Open set", onClick: () => openSet(s) },
+      { sep: true },
+      { label: "Play tossups (whole set)", onClick: () => playSetPacket(s, "", false) },
+      { label: "Play bonuses (whole set)", onClick: () => playSetPacket(s, "", true) },
+    ], { title: s });
+  });
+  const inp = document.getElementById("db-set-search");
+  inp.addEventListener("input", render);
+  if (typed) inp.value = typed;   // what was typed while the list was on its way
+  if (focused) inp.focus();
   render();
 }
 
@@ -15261,7 +16316,7 @@ async function openSet(setName) {
   _dbBrowse = { set: setName }; aheadSoon();
   const c = document.getElementById("db-content");
   const s = (_dbSets || []).find((x) => x.name === setName) || {};
-  c.innerHTML = `<div class="db-page"><div class="db-crumb"><button class="ext-link" id="db-back-sets">${ic("left", 14)} Sets</button><span aria-hidden="true">/</span><strong>${escapeHtml(setName)}</strong>${yearBadgeHtml(s.year)}<span class="db-pkt-view"><button class="btn btn-sm btn-primary" id="db-set-play-tu">${ic("play", 13)}Play tossups</button><button class="btn btn-sm" id="db-set-play-bo">Play bonuses</button></span></div><div class="list db-browse" id="db-packet-list">${loadingBarHtml("Loading packets…")}</div></div>`;
+  c.innerHTML = `<div class="db-page"><div class="db-crumb"><button class="ext-link" id="db-back-sets">${ic("left", 14)} Sets</button><span aria-hidden="true">/</span><strong>${escapeHtml(setName)}</strong>${yearBadgeHtml(s.year)}<span class="db-pkt-view"><button class="btn btn-sm btn-primary" id="db-set-play-tu">${ic("play", 13)}Play tossups</button><button class="btn btn-sm" id="db-set-play-bo">Play bonuses</button></span></div><div class="list db-browse" id="db-packet-list">${SKEL.sets(10)}</div></div>`;
   document.getElementById("db-back-sets").addEventListener("click", renderSetsTab);
   document.getElementById("db-set-play-tu").addEventListener("click", () => playSetPacket(setName, "", false));
   document.getElementById("db-set-play-bo").addEventListener("click", () => playSetPacket(setName, "", true));
@@ -15299,7 +16354,7 @@ async function openPacket(setName, packetNumber) {
       `<button class="btn btn-sm btn-primary" id="db-play-tu" title="Read this packet's tossups in order">${ic("play", 13)}Play tossups</button>` +
       `<button class="btn btn-sm" id="db-play-bo" title="Read this packet's bonuses in order">Play bonuses</button>` +
       `<span class="seg" role="group" aria-label="Order"><button type="button" id="db-view-sections">Tossups → Bonuses</button><button type="button" id="db-view-inter">Interleaved</button></span></span></div>` +
-    `<div class="results search-results" id="db-pkt-content">${loadingBarHtml("Loading packet…")}</div></div>`;
+    `<div class="results search-results" id="db-pkt-content">${SKEL.qcards(3)}</div></div>`;
   document.getElementById("db-back-sets").addEventListener("click", renderSetsTab);
   document.getElementById("db-back-set").addEventListener("click", () => openSet(setName));
   let data = { tossups: [], bonuses: [] }, pErr = "";
@@ -15314,12 +16369,12 @@ async function openPacket(setName, packetNumber) {
     let html = "";
     if (inter) {
       for (let i = 0; i < Math.max(tus.length, bos.length); i++) {
-        if (tus[i]) html += `<div class='db-section-label'>TOSSUP ${i + 1}</div>` + renderSearchResult(tus[i], "sets");
-        if (bos[i]) html += `<div class='db-section-label'>BONUS ${i + 1}</div>` + renderSearchResult(bos[i], "sets");
+        if (tus[i]) html += `<div class='db-section-label'>Tossup ${i + 1}</div>` + renderSearchResult(tus[i], "sets");
+        if (bos[i]) html += `<div class='db-section-label'>Bonus ${i + 1}</div>` + renderSearchResult(bos[i], "sets");
       }
     } else {
-      html = "<div class='db-section-label'>TOSSUPS</div>" + tus.map((q) => renderSearchResult(q, "sets")).join("");
-      html += "<div class='db-section-label'>BONUSES</div>" + bos.map((b) => renderSearchResult(b, "sets")).join("");
+      html = "<div class='db-section-label'>Tossups</div>" + tus.map((q) => renderSearchResult(q, "sets")).join("");
+      html += "<div class='db-section-label'>Bonuses</div>" + bos.map((b) => renderSearchResult(b, "sets")).join("");
     }
     el.innerHTML = html || '<div class="db-empty">Empty packet</div>';
   };
@@ -15454,7 +16509,23 @@ function freqUrl(qtype, page, units, atypes) {
 function freqFetch(url) {
   let p = _freqPageCache.get(url);
   if (p) { _freqPageCache.delete(url); _freqPageCache.set(url, p); return p; }
-  p = API.get(url);
+  // (15.169) a first page this browser had before (kept between visits, Keep) opens at once; the server's comes behind
+  // it, and the list is drawn again in the rare case it differs (a new question database)
+  const kk = "f:" + url, first = /[?&]offset=0(&|$)/.test(url), kept = IS_WEB && first ? Keep.get(kk) : null;
+  if (kept && kept.d && Array.isArray(kept.d.answers)) {
+    p = Promise.resolve(kept.d);
+    const was = JSON.stringify(kept.d);
+    API.get(url).then((d) => {
+      if (!d || d.error || !Array.isArray(d.answers)) return;
+      Keep.set(kk, d);
+      if (JSON.stringify(d) === was) return;
+      _freqPageCache.set(url, Promise.resolve(d));
+      if (state.dbTab === "frequency" && document.querySelector("#database-screen.active") && freqUrl(_freqType, _freqPage, _freqUnits.slice(), freqATypes()) === url) runFrequency();
+    }, () => {});
+  } else {
+    p = API.get(url);
+    if (IS_WEB && first) p.then((d) => { if (d && !d.error && Array.isArray(d.answers)) Keep.set(kk, d); }, () => {});
+  }
   _freqPageCache.set(url, p);
   p.catch(() => { if (_freqPageCache.get(url) === p) _freqPageCache.delete(url); });
   while (_freqPageCache.size > 40) _freqPageCache.delete(_freqPageCache.keys().next().value);
@@ -15468,7 +16539,7 @@ async function runFrequency(page) {
   const qtype = _freqType;
   if (freqTags()) {
     // the tags most questions carry (topics.js), paged like the answers
-    const bar = setTimeout(() => { if (seq === _freqSeq) el.innerHTML = loadingBarHtml(_freqPage ? "Loading…" : "Counting tags…"); }, 90);
+    const bar = setTimeout(() => { if (seq === _freqSeq) el.innerHTML = SKEL.freq(14); }, 90);
     const r = await QBTopics.runFrequency(el, { qtype, units: _freqUnits.slice(), page: _freqPage, limit: FREQ_PAGE });
     clearTimeout(bar);
     if (!r || seq !== _freqSeq) return;
@@ -15480,7 +16551,7 @@ async function runFrequency(page) {
     positionPagerStrips();
     return;
   }
-  const bar = setTimeout(() => { if (seq === _freqSeq) el.innerHTML = loadingBarHtml(_freqPage ? "Loading…" : "Building frequency list…"); }, 90);
+  const bar = setTimeout(() => { if (seq === _freqSeq) el.innerHTML = SKEL.freq(14); }, 90);
   try {
     const units = _freqUnits.slice(), atypes = freqATypes();
     const data = await freqFetch(freqUrl(qtype, _freqPage, units, atypes));
@@ -15550,8 +16621,8 @@ function showRegrade(r) {
   el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-labelledby", "rg-title");
   el.innerHTML = `<div class="confirm-box rg-box" tabindex="-1">
     <div class="rg-hero">
-      <p class="rg-kicker">${ic("sparkle", 13)}${r.manual ? "Your report" : "Answer checker fixes"}</p>
-      <h2 class="rg-title" id="rg-title">Your points have been refunded!</h2>
+      <p class="rg-kicker">${ic("sparkle", 13)}${r.manual ? "Your Report" : "Answer Checker Fixes"}</p>
+      <h2 class="rg-title" id="rg-title">Your Points Have Been Refunded!</h2>
       <div class="rg-big"><b class="num" id="rg-points" data-to="${Number(r.points) || 0}">+${num(r.points)}</b><span>${Number(r.points) === 1 ? "point" : "points"} back</span></div>
       <p class="rg-sub">${r.system ? "That question was fixed, and your answer counts now." : r.manual ? "An admin looked at your report, and your answer counts now." : "Answers that were marked wrong by mistake count now."}</p>
     </div>
@@ -15597,14 +16668,20 @@ async function prefetchDefaults() {
   const sorts = () => (_dbq.set || _dbq.starred ? null : dbPrefetchSorts({ ..._dbq }, { ids: [], n: 0 }, "", null));
   const steps = [() => search(0), () => freq("tossup", 0), () => freq("bonus", 0), () => freq("both", 0),
     () => search(1), () => sorts(), () => freq("tossup", 1), () => freq("bonus", 1), () => freq("both", 1)];
-  for (const step of steps) { await calm(); await settle(step()); }
+  // (15.169) the website: side by side, a few at a time (one after another, each a round trip from far away, took ten
+  // seconds or more to get through); the server answers these from its cache. The app: one at a time, as before
+  const runAll = async (fns) => {
+    if (!IS_WEB) { for (const f of fns) { await calm(); await settle(f()); } return; }
+    for (let i = 0; i < fns.length; i += 4) { await calm(); await Promise.all(fns.slice(i, i + 4).map((f) => settle(f()))); }
+  };
+  await runAll(steps);
   window.__qbPrefetched = true;   // (tests wait for it)
   // topic tags on: the Tags tab's first list and Frequency → Tags' (counted once per question database)
   if (window.QBTopics) { await calm(); await settle(QBTopics.check().then(() => QBTopics.prefetch())); }
   // (15.76) each of the fourteen top categories' list too, for the type Frequency is on, so picking one is instant
   try {
     const tree = await fetchCatTree("tossups");
-    for (const r of (tree && tree.roots) || []) { if (_freqUnits.length) break; await calm(); await settle(freqFetch(freqUrl(_freqType || "tossup", 0, [r.id], freqATypes()))); }
+    await runAll(((tree && tree.roots) || []).map((r) => () => (_freqUnits.length ? null : freqFetch(freqUrl(_freqType || "tossup", 0, [r.id], freqATypes())))));
   } catch (e) {}
 }
 
@@ -15666,10 +16743,11 @@ function searchFromFrequency(answer, qtype) {
 async function renderStarredTab() {
   const c = document.getElementById("db-content"); if (!c) return;
   if (needsAccount()) { c.innerHTML = '<div class="db-page">' + accountPanelHtml("Sign in to star questions and find them here.") + "</div>"; return; }
-  if (!c.querySelector("#db-practice-starred")) c.innerHTML = '<div class="db-page"><div class="search-results">' + loadingBarHtml("Loading starred…") + "</div></div>";
+  if (!c.querySelector("#db-practice-starred")) c.innerHTML = `<div class="db-page"><div class="db-toolbar"><button class="btn btn-primary" disabled>${ic("play", 14)}Play</button><span class="spacer"></span><span class="tile-n">${skBar("6ch")} starred</span></div><div class="results search-results">` + SKEL.qcards(3) + "</div></div>";
   let items = [];
   // (15.86) opened on the kept list, drawn again when a newer one comes
-  try { items = (await API.getQuick("/api/starred", () => quietRedraw("database-screen", () => { if (document.getElementById("db-practice-starred")) renderStarredTab(); }))).starred || []; } catch {}
+  let partOf = 0;   // (15.169) kept from an earlier visit in part: the first 50, and how many there are
+  try { const d = await API.getQuick("/api/starred", () => quietRedraw("database-screen", () => { if (document.getElementById("db-practice-starred")) renderStarredTab(); })); items = d.starred || []; partOf = Number(d.partOf) || 0; } catch {}
   const actions = (window.QB && window.QB.getStarredActions) ? window.QB.getStarredActions() : [];
   // The registered starred actions (Flashcards, Coach) play tossups only.
   const hasTossups = items.some((it) => (it.type || "tossup") === "tossup");
@@ -15680,7 +16758,7 @@ async function renderStarredTab() {
       '<div class="db-toolbar">' +
         `<button class="btn btn-primary" id="db-practice-starred" title="Your starred tossups"${hasTossups ? "" : " disabled"}>${ic("play", 14)}Play</button>` +
         actionBtns +
-        `<span class="spacer"></span><span class="tile-n">${items.length.toLocaleString()} starred</span>` +
+        `<span class="spacer"></span><span class="tile-n">${(partOf || items.length).toLocaleString()} starred</span>` +
       "</div>" +
       '<div class="results search-results" id="db-results"></div>' +
     "</div>";
@@ -15803,8 +16881,9 @@ function initApp() {
   showScreen("title");
   loadStarredIds();
   loadProfileSettings().then((v) => { readAloudOff(); return pruneOldSessions(v); });
-  setTimeout(() => prefetchDefaults().catch(() => {}), IS_WEB ? 600 : 2500);
-  setTimeout(() => runRegrade().catch(() => {}), IS_WEB ? 1500 : 5000);
+  // (15.169) the website: once the first screen is done (afterFirstScreen; the app at once, as before)
+  afterFirstScreen(() => setTimeout(() => prefetchDefaults().catch(() => {}), IS_WEB ? 600 : 2500));
+  afterFirstScreen(() => setTimeout(() => runRegrade().catch(() => {}), IS_WEB ? 2500 : 5000));
   checkMpReachable();
   catPresetsSync();
   // the website has no name prompt: an account's display name, or "Player" + four digits in multiplayer
@@ -15986,6 +17065,9 @@ function init() {
       // goes there, the app opens it in the person's browser — onlinequiz.net addresses only)
       openAccount: (mode, opts) => openAccount(mode, opts),
       whenAccountKnown: () => accountKnownP,
+      // (15.169) resolves once the website's first screen is done (at once in the app): what a plugin fetches ahead for
+      // later waits for it, so it never queues in front of what's on screen
+      afterFirstScreen: () => new Promise((r) => afterFirstScreen(r)),
       openUrl: (url) => { if (IS_WEB) location.href = url; else API.post("/api/cloud/open", { url }).catch(() => {}); },
       // the Store: open it (at a product); what the account owns, fetched again (after a purchase)
       openStore: (sku) => openStore(sku),
@@ -16045,7 +17127,7 @@ function init() {
       //   userAnswer, answer, question: { question_sanitized, answer, answer_sanitized,
       //   category, subcategory, alternate_subcategory, difficulty, set_name, set_year } }
       openSessionHistory: (entries, opts) =>
-        openHistoryOverlay({ entries: Array.isArray(entries) ? entries : [], title: (opts && opts.title) || "Session history" }),
+        openHistoryOverlay({ entries: Array.isArray(entries) ? entries : [], title: (opts && opts.title) || "Session History" }),
       // Earned/progress state for every achievement (base + plugin), computed
       // from the same data the Player screen uses. Plugins can't derive this
       // themselves — the thresholds and answer-power classes live in app.js.
@@ -16173,6 +17255,19 @@ function renderAccountMenu() {
   const lbItem = document.getElementById("tbm-leaderboards"); if (lbItem) lbItem.hidden = false;
   const clBtn = document.getElementById("tb-clubs"); if (clBtn) clBtn.hidden = false;
   { const ls = document.getElementById("tb-lessons"); if (ls) { const was = ls.hidden; ls.hidden = !canUseLessons(); if (was !== ls.hidden) requestAnimationFrame(fitTopbar); if (!ls.hidden) armLessonsPreload(ls); } }
+  // (15.169) the guide for newcomers (tutorial.js): the lightbulb, and the welcome the first time (testers for now)
+  { const tb = document.getElementById("tb-tutorial"); if (tb) { const was = tb.hidden; tb.hidden = !(window.QBTutorial && window.QBTutorial.on()); if (was !== tb.hidden) requestAnimationFrame(fitTopbar); if (!tb.hidden) window.QBTutorial.maybeFirst(); } }
+  // (15.167) Games, with the level beside it (play.js)
+  // (15.168) the Christmas switch is for testers; someone who isn't one any more goes back to the calendar's season
+  try { if (Account.known && !canUseGames() && localStorage.getItem("qb-xm-preview") === "1") { localStorage.removeItem("qb-xm-preview"); applySeasonTheme(); } xmPreviewSync(); } catch (e) {}
+  { const g = document.getElementById("tb-games"); if (g) { const was = g.hidden; g.hidden = !canUseGames(); if (was !== g.hidden) { requestAnimationFrame(fitTopbar); if (!g.hidden && window.QBPlay) { window.QBPlay.loadMe().catch(() => {}); if (window.QBPlay.started) window.QBPlay.started(); const adv = _xmOn ? document.getElementById("title-screen") : null; if (adv) window.QBPlay.onAdvent(adv); } }
+    // (15.169) html.games-on is also set before paint from the last visit (index.html, "qb-games"), so the Christmas home
+    // draws its signs and tug of war with the page; once the account is known it is kept or taken back, with them
+    if (Account.known) {
+      document.documentElement.classList.toggle("games-on", !g.hidden);
+      try { if (g.hidden) localStorage.removeItem("qb-games"); else localStorage.setItem("qb-games", "1"); } catch (e) {}
+      if (g.hidden) { document.querySelectorAll(".pl-floor, .pl-cardtow").forEach((x) => x.remove()); document.querySelectorAll(".pl-floored, .pl-towed").forEach((x) => x.classList.remove("pl-floored", "pl-towed")); }
+    } } }
   const head = document.querySelector("#tb-profile-menu .tbm-who");
   if (head) {
     let em = head.querySelector(".tbm-email");
@@ -16278,27 +17373,27 @@ function openAccount(mode, opts) {
     const okLine = o.note ? `<div class="acct-ok">${escapeHtml(o.note)}</div>` : "";
     const u = Account.user || {};
     let html = "";
-    if (m === "signin") html = head("Sign in", o.reason ? escapeHtml(o.reason) : (Account.app ? "Sync your stats and stars between the app and the website." : "")) + okLine + googleBtn() +
+    if (m === "signin") html = head("Sign In", o.reason ? escapeHtml(o.reason) : (Account.app ? "Sync your stats and stars between the app and the website." : "")) + okLine + googleBtn() +
       `<form class="acct-form">${field("acct-email", "email", "Email", "email", email)}${field("acct-pass", "password", "Password", "current-password")}${err}<button type="submit" class="btn btn-primary btn-md">Sign in</button></form>` +
       `<div class="acct-links">${link("forgot", "Forgot password?")}${link("signup", "Create an account")}</div>`;
-    else if (m === "syncing") html = head("Signing in", "Syncing your stats and stars…") + `<div class="qb-loading"><div class="qb-loadbar"><div class="qb-loadbar-fill"></div></div></div>`;
-    else if (m === "browser") html = head("Finish in your browser", `Sign in on the page that opened${o.google ? " with Google" : ""} and press <b>Connect app</b>. This window signs in by itself.`) +
+    else if (m === "syncing") html = head("Signing In", "Syncing your stats and stars…") + `<div class="qb-loading"><div class="qb-loadbar"><div class="qb-loadbar-fill"></div></div></div>`;
+    else if (m === "browser") html = head("Finish in Your Browser", `Sign in on the page that opened${o.google ? " with Google" : ""} and press <b>Connect app</b>. This window signs in by itself.`) +
       `<div class="acct-code">Code <b>${escapeHtml(o.code || "")}</b></div>` + err + `<div class="acct-actions"><button type="button" class="btn" data-to="reopen">Reopen the page</button><button type="button" class="btn" data-to="signin">Cancel</button></div>`;
-    else if (m === "signup") html = head("Create an account", o.reason ? escapeHtml(o.reason) : "") + googleBtn() +
+    else if (m === "signup") html = head("Create an Account", o.reason ? escapeHtml(o.reason) : "") + googleBtn() +
       `<form class="acct-form">${field("acct-email", "email", "Email", "email", email)}${handleField(handle)}${displayField(display)}${field("acct-pass", "password", "Password (8+ characters)", "new-password")}${field("acct-pass2", "password", "Confirm password", "new-password")}${err}<button type="submit" class="btn btn-primary btn-md">Create account</button></form>` +
       `<p class="acct-legal">By creating an account, you agree to the <a class="legal-link" href="/terms" target="_blank" rel="noopener">Terms of Service</a> and <a class="legal-link" href="/privacy" target="_blank" rel="noopener">Privacy Policy</a>.</p>` +
       `<div class="acct-links">${link("signin", "Already have an account? Sign in")}</div>`;
-    else if (m === "sent") html = head("Check your email", `We sent a link to <b>${escapeHtml(email)}</b>. Open it to confirm your account${Account.app ? ", then sign in here" : ""}.`) + okLine + err + `<div class="acct-actions"><button type="button" class="btn" data-to="resend">Resend email</button><button type="button" class="btn btn-primary" data-to="signin">Sign in</button></div>`;
-    else if (m === "forgot") html = head("Reset your password") + `<form class="acct-form">${field("acct-email", "email", "Email", "email", email)}${err}<button type="submit" class="btn btn-primary btn-md">Send reset link</button></form><div class="acct-links">${link("signin", "Back to sign in")}</div>`;
-    else if (m === "forgot-sent") html = head("Check your email", `If there's an account for <b>${escapeHtml(email)}</b>, we sent it a link to set a new password.`) + `<div class="acct-actions"><button type="button" class="btn btn-primary" data-to="signin">Back to sign in</button></div>`;
-    else if (m === "reset") html = head("Set a new password") + `<form class="acct-form">${field("acct-pass", "password", "New password (8+ characters)", "new-password")}${field("acct-pass2", "password", "Confirm password", "new-password")}${err}<button type="submit" class="btn btn-primary btn-md">Save password</button></form>` + (o.expired ? `<div class="acct-links">${link("forgot", "Send a new link")}</div>` : "");
-    else if (m === "profile") html = head(u.handle ? "Edit profile" : "Finish setting up", u.handle ? "" : "Choose a username so friends can add you.") +
+    else if (m === "sent") html = head("Check Your Email", `We sent a link to <b>${escapeHtml(email)}</b>. Open it to confirm your account${Account.app ? ", then sign in here" : ""}.`) + okLine + err + `<div class="acct-actions"><button type="button" class="btn" data-to="resend">Resend email</button><button type="button" class="btn btn-primary" data-to="signin">Sign in</button></div>`;
+    else if (m === "forgot") html = head("Reset Your Password") + `<form class="acct-form">${field("acct-email", "email", "Email", "email", email)}${err}<button type="submit" class="btn btn-primary btn-md">Send reset link</button></form><div class="acct-links">${link("signin", "Back to sign in")}</div>`;
+    else if (m === "forgot-sent") html = head("Check Your Email", `If there's an account for <b>${escapeHtml(email)}</b>, we sent it a link to set a new password.`) + `<div class="acct-actions"><button type="button" class="btn btn-primary" data-to="signin">Back to sign in</button></div>`;
+    else if (m === "reset") html = head("Set a New Password") + `<form class="acct-form">${field("acct-pass", "password", "New password (8+ characters)", "new-password")}${field("acct-pass2", "password", "Confirm password", "new-password")}${err}<button type="submit" class="btn btn-primary btn-md">Save password</button></form>` + (o.expired ? `<div class="acct-links">${link("forgot", "Send a new link")}</div>` : "");
+    else if (m === "profile") html = head(u.handle ? "Edit Profile" : "Finish Setting Up", u.handle ? "" : "Choose a username so friends can add you.") +
       `<form class="acct-form">${handleField(o.keepHandle != null ? o.keepHandle : (u.handle || ""))}${displayField(o.keepDisplay != null ? o.keepDisplay : (u.displayName || ""))}${err}<button type="submit" class="btn btn-primary btn-md">Save</button></form>` + (u.handle ? `<div class="acct-links">${link("account", "Back")}</div>` : "");
     else if (m === "applink") html = Account.user
-      ? head("Connect the OfflineQuiz app", `Sign the app in as <b>${neonName(u.displayName || u.handle || u.email || "", u.neon)}</b>${u.handle ? " (@" + escapeHtml(u.handle) + ")" : ""}? Its stats and stars will sync with this account.`) + err +
+      ? head("Connect the OfflineQuiz App", `Sign the app in as <b>${neonName(u.displayName || u.handle || u.email || "", u.neon)}</b>${u.handle ? " (@" + escapeHtml(u.handle) + ")" : ""}? Its stats and stars will sync with this account.`) + err +
         `<div class="acct-actions"><button type="button" class="btn" data-to="close">Not now</button><button type="button" class="btn btn-primary" data-to="approve">Connect app</button></div>`
-      : head("Connect the OfflineQuiz app", "Sign in first, then connect the app.") + googleBtn() + `<div class="acct-actions"><button type="button" class="btn" data-to="signup">Create account</button><button type="button" class="btn btn-primary" data-to="signin">Sign in</button></div>`;
-    else if (m === "applinked") html = head("The app is signed in", "You can go back to OfflineQuiz. It now syncs with this account.") + `<div class="acct-actions"><button type="button" class="btn btn-primary" data-to="close">Done</button></div>`;
+      : head("Connect the OfflineQuiz App", "Sign in first, then connect the app.") + googleBtn() + `<div class="acct-actions"><button type="button" class="btn" data-to="signup">Create account</button><button type="button" class="btn btn-primary" data-to="signin">Sign in</button></div>`;
+    else if (m === "applinked") html = head("The App Is Signed In", "You can go back to OfflineQuiz. It now syncs with this account.") + `<div class="acct-actions"><button type="button" class="btn btn-primary" data-to="close">Done</button></div>`;
     else if (m === "account") html = head("Account") + okLine + err +
       `<div class="acct-rows"><div class="acct-row"><span class="fr-av"${avatarStyle(u.neon)}>${escapeHtml(String(u.displayName || u.handle || "?")[0].toUpperCase())}</span><span class="acct-v"><b>${neonName(u.displayName || u.handle || "", u.neon)}</b>${u.handle ? `<small>@${escapeHtml(u.handle)}</small>` : '<small class="text-muted">No username yet</small>'}</span><button type="button" class="btn btn-sm" data-to="profile">Edit</button></div>` +
       `<div class="acct-row">${ic("mail", 16)}<span class="acct-v">${escapeHtml(u.email || "")}${u.google ? '<small>Signs in with Google</small>' : ""}</span></div>` +
@@ -16312,7 +17407,7 @@ function openAccount(mode, opts) {
     const form = el.querySelector("form");
     if (form) form.addEventListener("submit", (e) => { e.preventDefault(); submit(form); });
     const lo = el.querySelector("#acct-logout");
-    if (lo) lo.onclick = async () => { lo.disabled = true; await API.post("/api/account/logout", {}).catch(() => {}); location.reload(); };
+    if (lo) lo.onclick = async () => { lo.disabled = true; Keep.dropMine(); await API.post("/api/account/logout", {}).catch(() => {}); location.reload(); };   // (15.169) nothing of theirs stays kept
     const sn = el.querySelector("#acct-sync-now");
     if (sn) sn.onclick = async () => { sn.disabled = true; await cloudSyncNow(); sn.disabled = false; };
     const hIn = el.querySelector("#acct-handle");
@@ -16473,6 +17568,12 @@ function friendsSeen() { lsSet(FR_SEEN, JSON.stringify(_frIncoming.slice(0, 200)
 async function friendPoll() {
   try { window.QBClubs?.poll(); } catch (e) {}   // Clubs' count: invites + join requests (clubs.js)
   if (!Account.user || !Account.user.handle || Account.offline) { _frIncoming = []; friendDots(); return; }
+  // (15.169) the requests waiting came with the page: the dot now, the whole list once the first screen is done
+  if (BOOT && Array.isArray(BOOT.friendsIncoming)) {
+    _frIncoming = BOOT.friendsIncoming.filter((h) => typeof h === "string"); BOOT.friendsIncoming = null; friendDots();
+    afterFirstScreen(() => setTimeout(friendPoll, 1500));
+    return;
+  }
   // (15.164) from the server, not what's kept: it's here to see what others did (the kept one is often only seconds old)
   try { const d = await API.fetchRead("/api/friends"); if (d && Array.isArray(d.incoming)) { _frIncoming = d.incoming.map((f) => f.handle); friendDots(); noteFriendRelations(d); } } catch (e) {}
 }
@@ -16594,12 +17695,15 @@ function profileAchUrl(handle, d) {
   return miss.length ? "/api/users/profile?handle=" + encodeURIComponent(handle) + "&achdates=" + encodeURIComponent(JSON.stringify(miss.map((a) => [a.id, a.type, a.threshold]))) : null;
 }
 const profileUrl = (handle) => "/api/users/profile?handle=" + encodeURIComponent(handle);
-async function openUserProfile(handle, shownName) {
-  document.getElementById("user-profile")?.remove();
+async function openUserProfile(handle, shownName, opts) {
+  // (15.169) again (newer numbers came, or how you stand with them changed): the card is drawn anew out of sight and
+  // takes the open one's place when it's done, with no opening animation (it doesn't blink)
+  const again = opts && opts.again && opts.again.isConnected ? opts.again : null;
+  if (!again) document.getElementById("user-profile")?.remove();
   const el = document.createElement("div");
-  el.id = "user-profile";
+  if (again) { el.classList.add("qb-no-enter"); el.style.visibility = "hidden"; } else el.id = "user-profile";
   el.className = "qb-overlay confirm-overlay up-overlay";
-  el.innerHTML = `<div class="confirm-box up-box" role="dialog" aria-label="Profile of @${escapeHtml(handle)}"><div class="up-head"><span class="fr-av up-av">${escapeHtml(String(shownName || handle)[0].toUpperCase())}</span><div class="up-who"><div class="up-idrow"><div class="up-names"><b>${escapeHtml(shownName || handle)}</b><small>@${escapeHtml(handle)}</small></div><span class="up-actions"></span></div></div><button type="button" class="btn btn-ghost btn-icon btn-sm up-x" aria-label="Close">${ic("x", 16)}</button></div><div class="up-body">${loadingBarHtml("Loading profile…")}</div></div>`;
+  el.innerHTML = `<div class="confirm-box up-box" role="dialog" aria-label="Profile of @${escapeHtml(handle)}"><div class="up-head"><span class="fr-av up-av">${escapeHtml(String(shownName || handle)[0].toUpperCase())}</span><div class="up-who"><div class="up-idrow"><div class="up-names"><b>${escapeHtml(shownName || handle)}</b><small>@${escapeHtml(handle)}</small></div><span class="up-actions"></span></div></div><button type="button" class="btn btn-ghost btn-icon btn-sm up-x" aria-label="Close">${ic("x", 16)}</button></div><div class="up-body">${SKEL.rows(4)}</div></div>`;
   const close = () => animateRemove(el);
   el.addEventListener("click", (ev) => { if (ev.target === el) close(); });
   el.querySelector(".up-x").onclick = close;
@@ -16607,7 +17711,9 @@ async function openUserProfile(handle, shownName) {
   document.addEventListener("keydown", onKey, true);
   document.body.appendChild(el);
   let d;
-  try { d = await API.get(profileUrl(handle)); } catch (e) { d = { error: "Couldn't reach onlinequiz.net." }; }
+  // (15.169) the card as it was kept (one-click-ahead, an earlier visit) at once; the server's behind it, drawn in place
+  // if it differs
+  try { d = await API.getQuick(profileUrl(handle), () => { if (document.body.contains(el)) openUserProfile(handle, shownName, { again: el }); }); } catch (e) { d = { error: "Couldn't reach onlinequiz.net." }; }
   // (15.164) how you stand with them as last heard (your friends list, which the player's menu just asked for) when
   // that's newer than the kept card
   if (d && !d.error && !d.you && Account.user && _rel.at) { const e = _reads.get(profileUrl(handle)); if (!e || _rel.at > (e.at || 0)) d.relation = _rel.map.get(d.handle) || null; }
@@ -16615,12 +17721,13 @@ async function openUserProfile(handle, shownName) {
   // friends list, small), and a change (they answered your request) fetches the card again and draws it anew
   if (d && !d.error && !d.you && Account.user && Account.user.handle) friendRelations(true).then((m) => {
     if ((m.get(d.handle) || null) === (d.relation || null) || !document.body.contains(el)) return;
-    API.fetchRead(profileUrl(handle)).then((n) => { if (n && !n.error && n.relation !== d.relation && document.body.contains(el)) openUserProfile(handle, shownName); }, () => {});
+    API.fetchRead(profileUrl(handle)).then((n) => { if (n && !n.error && n.relation !== d.relation && document.body.contains(el)) openUserProfile(handle, shownName, { again: el }); }, () => {});
   }, () => {});
   if (!document.body.contains(el)) return;
   const body = el.querySelector(".up-body");
+  if (again && (!d || d.error)) { el.remove(); return; }   // (the card shown stays)
   if (!d || d.error) { body.innerHTML = `<div class="db-empty">${escapeHtml((d && d.error) || "Couldn't load that profile.")}</div>`; return; }
-  el.querySelector(".up-who b").innerHTML = neonName(d.displayName || d.handle, d.neon);
+  el.querySelector(".up-who b").innerHTML = neonName(d.displayName || d.handle, d.neon) + (window.QBPlay && d.level ? window.QBPlay.chipFor(d.level) : "");   // (15.167) a level, testers
   el.querySelector(".up-av").textContent = String(d.displayName || d.handle || "?")[0].toUpperCase();
   paintAvatar(el.querySelector(".up-av"), d.neon);
   const rel = d.relation;
@@ -16635,7 +17742,7 @@ async function openUserProfile(handle, shownName) {
   // when they reached each from their history (the counted kinds), so every earned card has its date
   const achUrl = profileAchUrl(handle, d);
   if (achUrl) {
-    try { const r = await API.get(achUrl); if (r && r.achDates) d.powers.ach_at = { ...(d.powers.ach_at || {}), ...r.achDates }; } catch (e) { /* the cards show without those dates */ }
+    try { const r = await API.getQuick(achUrl); if (r && r.achDates) d.powers.ach_at = { ...(d.powers.ach_at || {}), ...r.achDates }; } catch (e) { /* the cards show without those dates */ }   // (15.169) kept first
     if (!document.body.contains(el)) return;
   }
   let achHtml = "", achNote = "", upAch = null;
@@ -16652,7 +17759,10 @@ async function openUserProfile(handle, shownName) {
   el.querySelector(".up-idrow .up-actions").innerHTML = friendBtn;
   body.innerHTML = `${achNote}${achHtml}`;
   el.querySelector(".up-who .tr-badges")?.remove();
-  el.querySelector(".up-who").insertAdjacentHTML("beforeend", trialBadgesHtml(normTrialInfo({ trials: d.trials }).trials, seasonBadgesHtml(d.powers) + (upAch ? achSetBadgesHtml(upAch) : "")));   // (15.106) and the achievement badges
+  el.querySelector(".up-who .pf-show")?.remove();
+  // (15.167) the three achievements they picked (testers see them)
+  if (upAch && Array.isArray(d.showcase) && d.showcase.length) { const was = window._achShowcase; window._achShowcase = d.showcase; const h = achShowcaseHtml(upAch); window._achShowcase = was; if (h) el.querySelector(".up-who").insertAdjacentHTML("beforeend", h); }
+  el.querySelector(".up-who").insertAdjacentHTML("beforeend", trialBadgesHtml(normTrialInfo({ trials: d.trials }).trials, seasonBadgesHtml(d.powers, false) + (upAch ? achSetBadgesHtml(upAch) : "")));   // (15.106) and the achievement badges
   wireBadges(el.querySelector(".up-who"), normTrialInfo({ trials: d.trials }).trials, false);
   try { initCollapsibles(body); } catch (e) {}
   if (!d.private) { const p = d.powers || {}; body._achWired = false; wireAchievementCards(body, { achData: computeAchievementData(st, p.answer_counts || {}, p.answer_classes || {}, achRecordsFrom(p), p.ach_at), records: achRecordsFrom(p), stats: st }); }
@@ -16662,6 +17772,7 @@ async function openUserProfile(handle, shownName) {
     const go = () => friendAction(d.handle, k === "accept" ? "incoming" : k === "remove" ? "friends" : k === "cancel" ? "outgoing" : null).then((ok) => { if (ok) openUserProfile(d.handle, d.displayName); });
     if (k === "remove") confirmDialog("Remove @" + d.handle + " from your friends?", go, { yes: "Remove" }); else go();
   });
+  if (again) { if (!again.isConnected) { el.remove(); return; } again.remove(); el.id = "user-profile"; el.style.visibility = ""; }
 }
 setInterval(() => { if (!document.hidden && Account.user) friendPoll(); }, 60000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden && Account.user) friendPoll(); });
@@ -16912,7 +18023,7 @@ async function streakNow() {
 async function renderStreaks() {
   const c = document.getElementById("streaks-container"); if (!c) return;
   if (needsAccount()) { c.innerHTML = '<div class="stk-page">' + accountPanelHtml("Sign in to keep your streak and see the days you practiced.") + "</div>"; return; }
-  if (!c.querySelector(".stk-page")) c.innerHTML = loadingBarHtml("Loading your activity…");
+  if (!c.querySelector(".stk-page")) c.innerHTML = SKEL.streaks();
   let d = null;
   try { d = await API.getQuick(activityUrl(), () => quietRedraw("streaks-screen", renderStreaks)); } catch (e) { d = null; }   // (15.86)
   if (!d || !Array.isArray(d.days)) { c.innerHTML = '<div class="db-empty">Couldn\'t load your activity.</div>'; return; }
@@ -16961,7 +18072,7 @@ function paintStreaks(c) {
   const practicedToday = byDate.has(d.today);
   const sub = d.streak ? (practicedToday ? "See you tomorrow!" : "Practice today to keep it going.") : "Answer a question to start one.";
   const qIn = inRange.reduce((a, x) => a + x.q, 0);
-  const rangeName = _stk.range === "year" ? "in the past year" : "in " + _stk.range;
+  const rangeName = _stk.range === "year" ? "in the Past Year" : "in " + _stk.range;
   const ranges = years.length ? `<div class="seg stk-ranges" role="group" aria-label="Range">${[["year", "Past year"], ...years.map((y) => [y, y])].map(([k, l]) => `<button type="button" data-stk-range="${k}" aria-pressed="${_stk.range === k}">${l}</button>`).join("")}</div>` : "";
   // the picked day's numbers
   const sx = byDate.get(_stk.sel);
@@ -16980,7 +18091,7 @@ function paintStreaks(c) {
       <div class="fr-card stk-stat"><b class="num">${qIn.toLocaleString()}</b><small>questions</small></div>
     </div>
     <div class="fr-card stk-chart">
-      <div class="stk-chart-head"><h2>${plural(qIn, "question")} ${rangeName}</h2>${ranges}</div>
+      <div class="stk-chart-head"><h2>${plural(qIn, "Question")} ${rangeName}</h2>${ranges}</div>
       <div class="stk-cal"><div class="stk-wdl" aria-hidden="true">${wdLbl}</div><div class="stk-scroll"><div class="stk-months" aria-hidden="true">${months}</div><div class="stk-grid">${cells}</div></div></div>
       <div class="stk-legend"><span>Less</span>${[0, 1, 2, 3, 4].map((l) => `<span class="stk-cell l${l}"></span>`).join("")}<span>More</span></div>
       ${dayBox}
@@ -16999,7 +18110,7 @@ function paintStreaks(c) {
 // on the global leaderboard"), ranked by points. Your own leaderboards: make one, invite
 // friends (they accept), and race them. Periods: the last 7 days, 30 days, all
 // time. The numbers come from each account's synced practice (server lb_stats).
-const _lb = { tab: "global", period: "week", friends: null, kind: "individuals" };
+const _lb = { tab: "global", period: "week", friends: null, kind: "individuals", by: "pts" };   // by: "pts" | "xp" (15.167, testers)
 // Individuals (the global leaderboard and your own) / Teams / Organizations (clubs.js: Clubs' teams
 // and organizations ranked by average points per active member)
 function lbKindSeg() {
@@ -17014,8 +18125,14 @@ function wireLbKinds(c) {
 const _lbCache = new Map();   // url → response
 // the periods; while an event runs (and two weeks after) its board, ranked by its items
 const lbPeriods = () => [["week", "This week"], ["month", "This month"], ["all", "All time"], ...SEASONS.filter((e) => Date.now() >= e.start && Date.now() < e.boardUntil).map((e) => [e.key, e.name])];
-const _lbUrl = (period) => "/api/leaderboards?period=" + period;
-const _lbBoardUrl = (id, period) => "/api/leaderboards/board?id=" + encodeURIComponent(id) + "&period=" + period;
+// (15.167) testers can rank by XP (week, month and all time)
+const _lbXpOk = (period) => typeof canUseGames === "function" && canUseGames() && ["week", "month", "all"].includes(period);
+const _lbXp = (period) => _lb.by === "xp" && _lbXpOk(period);
+// (2026-11-28; the user: "have points and xp be instant click and results come up, so preload") a board by either metric
+const _lbUrlBy = (period, by) => "/api/leaderboards?period=" + period + (by === "xp" && _lbXpOk(period) ? "&by=xp" : "");
+const _lbBoardUrlBy = (id, period, by) => "/api/leaderboards/board?id=" + encodeURIComponent(id) + "&period=" + period + (by === "xp" && _lbXpOk(period) ? "&by=xp" : "");
+const _lbUrl = (period) => _lbUrlBy(period, _lb.by);
+const _lbBoardUrl = (id, period) => _lbBoardUrlBy(id, period, _lb.by);
 // (15.164) what's kept for a leaderboard: the page's own, else what one-click-ahead fetched
 const lbKept = (url) => _lbCache.get(url) || API.peek(url);
 // Leaderboards, one click ahead (15.164): every period of what's showing, each of your leaderboards, Teams and
@@ -17025,7 +18142,11 @@ AHEAD_OF["leaderboards-screen"] = () => {
   if (!Account.available) return [];
   const main = ["week", "month", "all"], urls = [], board = _lb.tab !== "global" ? _lb.tab : null;
   if (_lb.kind === "individuals" || !window.QBClubs) {
+    // Points and XP: the other one of what's showing first (one click away), then each period by it
+    const other = _lb.by === "xp" ? "pts" : "xp";
+    if (_lbXpOk(_lb.period)) { urls.push(_lbUrlBy(_lb.period, other)); if (board) urls.push(_lbBoardUrlBy(board, _lb.period, other)); }
     for (const [p] of lbPeriods()) { urls.push(_lbUrl(p)); if (board) urls.push(_lbBoardUrl(board, p)); }
+    for (const p of main) if (_lbXpOk(p) && p !== _lb.period) { urls.push(_lbUrlBy(p, other)); if (board) urls.push(_lbBoardUrlBy(board, p, other)); }
     const d = lbKept(_lbUrl(_lb.period)), boards = ((d && d.boards) || []).map((b) => b.id).filter((id) => id !== board);
     for (const id of boards) urls.push(_lbBoardUrl(id, _lb.period));
     if (window.QBClubs) { const gp = main.includes(_lb.period) ? _lb.period : "week"; urls.push(lbGroupsUrl("teams", gp), lbGroupsUrl("orgs", gp)); }
@@ -17045,8 +18166,12 @@ function preloadLeaderboards() {
   if (!Account.available || Date.now() - _lbPreloadAt < 45000) return;
   _lbPreloadAt = Date.now();
   const get = (url) => API.get(url).then((d) => { if (d && !d.error) _lbCache.set(url, d); return d; }, () => null);
+  const other = _lb.by === "xp" ? "pts" : "xp";
   get(_lbUrl(_lb.period)).then((d) => {
-    if (d && _lb.tab !== "global" && (d.boards || []).some((b) => b.id === _lb.tab)) get(_lbBoardUrl(_lb.tab, _lb.period));
+    const mine = d && _lb.tab !== "global" && (d.boards || []).some((b) => b.id === _lb.tab);
+    if (mine) get(_lbBoardUrl(_lb.tab, _lb.period));
+    // Points and XP both (testers rank by either): the switch paints at once
+    if (_lbXpOk(_lb.period)) { get(_lbUrlBy(_lb.period, other)); if (mine) get(_lbBoardUrlBy(_lb.tab, _lb.period, other)); }
     for (const p of ["week", "month", "all"]) if (p !== _lb.period) get(_lbUrl(p));   // the other periods, for their tabs
   });
 }
@@ -17180,7 +18305,7 @@ function renderStore() {
     `</span></span>${has("neon") ? `<small class="st-have">${ic("check", 12)}yours</small>` : ""}</li>`;
   c.innerHTML = `<div class="st-page">
     <header class="st-hero">
-      <h1 class="st-title">Study tools, a name that glows, and a room of your own</h1>
+      <h1 class="st-title">Study Tools, a Name That Glows, and a Room of Your Own</h1>
       <p class="st-lede">Pay once and keep it on your account, in the app and on the website.</p>
       <p class="st-acct">${signedIn ? `${ic("user", 14)} Buying as <b>${escapeHtml(Account.user.handle ? "@" + Account.user.handle : Account.user.email || "")}</b>`
         : `${ic("user", 14)} <button type="button" class="acct-link" data-acct="signin">Sign in</button> or <button type="button" class="acct-link" data-acct="signup">create an account</button> to buy`}</p>
@@ -17211,7 +18336,7 @@ function renderStore() {
       </div>
     </section>
     <section class="st-sec" aria-labelledby="st-h-plugins">
-      <h2 class="eyebrow" id="st-h-plugins">Study plugins</h2>
+      <h2 class="eyebrow" id="st-h-plugins">Study Plugins</h2>
       <div class="st-grid">${STORE_PLUGINS.map((p) => `
         <article class="st-card" data-sku="${p.sku}">
           <div class="st-card-head">${plugIco(p, 22)}<b>${escapeHtml(p.name)}</b></div>
@@ -17345,7 +18470,7 @@ async function renderLeaderboards(note) {
   if (cd && (_lb.tab === "global" || cb) && (_lb.tab === "global" || (cd.boards || []).some((b) => b.id === _lb.tab))) {
     shown = JSON.stringify([cd, cb || null]);
     await paintLeaderboards(c, cd, cb || null, note);
-  } else if (!c.querySelector(".lb-page")) c.innerHTML = loadingBarHtml("Loading leaderboards…");
+  } else if (!c.querySelector(".lb-page")) { c.innerHTML = skelLeaderboards(); wireLbKinds(c); }
   if (_cloudOn) await cloudSyncNow();   // the app: your own numbers include what you just did
   let d, board = null;
   try { d = await API.getNew(url); } catch (e) { d = null; }
@@ -17366,9 +18491,10 @@ async function paintLeaderboards(c, d, board, note) {
   const av = (h) => `<span class="fr-av">${escapeHtml(String(h || "?")[0].toUpperCase())}</span>`;
   const avN = (h, n) => `<span class="fr-av"${avatarStyle(n)}>${escapeHtml(String(h || "?")[0].toUpperCase())}</span>`;
   const row = (r, removable) => `<div class="lb-row${r.you ? " lb-you" : ""}" data-user="${escapeHtml(r.handle || "")}"${r.handle ? ` data-ahead="${escapeHtml(profileUrl(r.handle))}"` : ""} data-user-name="${escapeHtml(r.displayName || r.handle || "")}" data-user-neon="${escapeHtml(r.neon || "")}"><span class="lb-rank num">${r.rank}</span>${avN(r.displayName || r.handle, r.neon)}` +
-    `<span class="fr-name"><b>${neonName(r.displayName || r.handle, r.neon)}</b>${r.you ? '<span class="badge">You</span>' : ""}<small>@${escapeHtml(r.handle)}</small></span>` +
+    `<span class="fr-name"><b>${neonName(r.displayName || r.handle, r.neon)}</b>${window.QBPlay ? window.QBPlay.chipFor(r.level) : ""}${r.you ? '<span class="badge">You</span>' : ""}<small>@${escapeHtml(r.handle)}</small></span>` +
     // NAQT's abbreviations (15.61): PTS points, TUH tossups heard, P powers (15.67, was 15); ACC the share of tossups answered right
-    `<span class="fr-stat"><b class="num">${Number(r.points || 0).toLocaleString()}</b><small title="Points">${(SEASONS.find((e) => e.key === _lb.period) || { unit: "PTS" }).unit}</small></span>` +
+    (_lbXp(_lb.period) ? `<span class="fr-stat"><b class="num">${Number(r.xp || 0).toLocaleString()}</b><small title="XP">XP</small></span>`
+      : `<span class="fr-stat"><b class="num">${Number(r.points || 0).toLocaleString()}</b><small title="Points">${(SEASONS.find((e) => e.key === _lb.period) || { unit: "PTS" }).unit}</small></span>`) +
     `<span class="fr-stat"><b class="num">${Number(r.tuh != null ? r.tuh : r.questions || 0).toLocaleString()}</b><small title="${r.tuh != null ? "Tossups heard" : "Questions"}">${r.tuh != null ? "TUH" : "Q"}</small></span>` +
     `<span class="fr-stat"><b class="num">${Number(r.powers || 0).toLocaleString()}</b><small title="Powers">P</small></span>` +
     `<span class="fr-stat"><b class="num">${r.accuracy == null ? "—" : r.accuracy + "%"}</b><small title="Tossups answered right">ACC</small></span>` +
@@ -17389,7 +18515,7 @@ async function paintLeaderboards(c, d, board, note) {
     body = `<div class="lb-head"><div class="lb-title"><b>${escapeHtml(b.name)}</b><small>${b.owner ? "Made by " + neonName(b.owner.displayName, b.owner.neon) : ""} · ${board.rows.length} ${board.rows.length === 1 ? "member" : "members"}</small></div>` +
       (b.mine ? `<button type="button" class="btn btn-sm" data-lb-rename>Rename</button><button type="button" class="btn btn-sm" data-lb-delete>Delete</button>` : `<button type="button" class="btn btn-sm" data-lb-leave>Leave</button>`) + `</div>` +
       `<div class="fr-list lb-board">${board.rows.map((r) => row(r, b.mine)).join("")}</div>` +
-      `<section class="fr-card lb-invite"><h2 class="eyebrow">Invite friends</h2>` +
+      `<section class="fr-card lb-invite"><h2 class="eyebrow">Invite Friends</h2>` +
         (canInvite.length ? `<div class="lb-invite-row"><select id="lb-invite-who" class="mode-input">${canInvite.map((f) => `<option value="${escapeHtml(f.handle)}">${escapeHtml(f.displayName || f.handle)} (@${escapeHtml(f.handle)})</option>`).join("")}</select><button type="button" class="btn btn-primary" data-lb-invite>Invite</button></div>`
           : `<p class="fr-empty" style="margin:0">${(_lb.friends || []).length ? "All your friends are on it or invited." : 'Add friends first in <button type="button" class="acct-link" data-go="friends">Friends</button>.'}</p>`) +
         ((board.invited || []).length ? `<p class="fr-empty">Invited: ${board.invited.map((x) => "@" + escapeHtml(x.handle)).join(", ")}</p>` : "") +
@@ -17397,7 +18523,12 @@ async function paintLeaderboards(c, d, board, note) {
   }
   c.innerHTML = `<div class="lb-page">` + (window.QBClubs ? `<div class="lb-bar lb-kind-bar">${lbKindSeg()}</div>` : "") +
     (invites ? `<section class="fr-sec"><h2 class="eyebrow">Invites</h2><div class="fr-list">${invites}</div></section>` : "") +
-    `<div class="lb-bar"><div class="db-tabs lb-tabs">${tabs}</div><div class="seg lb-periods" role="group" aria-label="Period">${periods}</div></div>` +
+    // (2026-11-28; the user: "move points xp to the left. because in thanksgiving its not there and i dont want the rest to
+    // jump around") Points / XP before the periods: when an event's board hides it, the periods stay where they are
+    `<div class="lb-bar"><div class="db-tabs lb-tabs">${tabs}</div>` +
+    // (an event's board ranks by its items: the switch keeps its place there, unseen, so nothing moves at any width)
+    (typeof canUseGames === "function" && canUseGames() ? (() => { const off = !["week", "month", "all"].includes(_lb.period); return `<div class="seg lb-by${off ? " off" : ""}" role="group" aria-label="Rank by"${off ? ' aria-hidden="true"' : ""}><button type="button" data-lb-by="pts" aria-pressed="${_lb.by !== "xp"}"${off ? " disabled tabindex=\"-1\"" : ""}>Points</button><button type="button" data-lb-by="xp" aria-pressed="${_lb.by === "xp"}"${off ? " disabled tabindex=\"-1\"" : ""}>XP</button></div>`; })() : "") +
+    `<div class="seg lb-periods" role="group" aria-label="Period">${periods}</div></div>` +
     `<div class="fr-msg" id="lb-msg" role="status">${note ? escapeHtml(note) : ""}</div>` + body + `</div>`;
   if (d.signedIn) tipInto(c.querySelector(".lb-page"), "leaderboards");
   const msg = (t, err) => { const m = document.getElementById("lb-msg"); if (m) { m.textContent = t; m.classList.toggle("err", !!err); } };
@@ -17409,6 +18540,7 @@ async function paintLeaderboards(c, d, board, note) {
   wireLbKinds(c);
   c.querySelectorAll("[data-lb-tab]").forEach((b) => b.onclick = () => { _lb.tab = b.dataset.lbTab; renderLeaderboards(); });
   c.querySelectorAll("[data-lb-period]").forEach((b) => b.onclick = () => { _lb.period = b.dataset.lbPeriod; renderLeaderboards(); });
+  c.querySelectorAll("[data-lb-by]").forEach((b) => b.onclick = () => { _lb.by = b.dataset.lbBy; renderLeaderboards(); });
   c.querySelectorAll("[data-lb-join]").forEach((b) => b.onclick = async () => { const r = await act("/api/leaderboards/respond", { id: b.dataset.lbJoin, accept: true }, "Joined."); if (r) { _lb.tab = b.dataset.lbJoin; renderLeaderboards("Joined."); } });
   c.querySelectorAll("[data-lb-decline]").forEach((b) => b.onclick = () => removeOptimistic(b.closest(".fr-req"), () => API.post("/api/leaderboards/respond", { id: b.dataset.lbDecline, accept: false }), { failText: "Couldn't decline that invite. Try again." }).then((ok) => { if (ok) { _lbCache.clear(); renderLeaderboards(" "); } }));
   // Deleting or leaving a board: it's gone from the tabs at once and Global shows; if the
@@ -17421,8 +18553,8 @@ async function paintLeaderboards(c, d, board, note) {
       .then(() => _lb.gone.delete(id))
       .catch((e) => { _lb.gone.delete(id); _lb.tab = id; _lbCache.clear(); renderLeaderboards(" ").then(() => msg(failText, true)); });
   };
-  c.querySelector("[data-lb-new]")?.addEventListener("click", () => promptDialog("Name your leaderboard", "", async (name) => { const r = await act("/api/leaderboards/create", { name }, "Leaderboard made. Invite your friends."); if (r && r.id) { _lb.tab = r.id; renderLeaderboards("Leaderboard made. Invite your friends."); } }, { placeholder: "e.g. Varsity practice", yes: "Create" }));
-  c.querySelector("[data-lb-rename]")?.addEventListener("click", () => promptDialog("Rename the leaderboard", board.board.name, (name) => {
+  c.querySelector("[data-lb-new]")?.addEventListener("click", () => promptDialog("Name Your Leaderboard", "", async (name) => { const r = await act("/api/leaderboards/create", { name }, "Leaderboard made. Invite your friends."); if (r && r.id) { _lb.tab = r.id; renderLeaderboards("Leaderboard made. Invite your friends."); } }, { placeholder: "e.g. Varsity practice", yes: "Create" }));
+  c.querySelector("[data-lb-rename]")?.addEventListener("click", () => promptDialog("Rename the Leaderboard", board.board.name, (name) => {
     const was = board.board.name, t = c.querySelector(".lb-title b"), tab = c.querySelector(`[data-lb-tab="${CSS.escape(_lb.tab)}"]`);
     if (t) t.textContent = name; if (tab) tab.textContent = name;   // shown at once
     act("/api/leaderboards/rename", { id: _lb.tab, name }, "Renamed.").then((r) => { if (!r) { if (t) t.textContent = was; if (tab) tab.textContent = was; } });
@@ -17445,7 +18577,7 @@ const _adm = { metric: "visitors", data: null, tab: "stats" };
 const ADM_GRANT_NAMES = { "plugin:keyword-freq": "Keyword Frequency", "plugin:canon-tracker": "Canon Tracker", "plugin:buzz-words": "Buzzwords", "plugin:fact-sheet": "Fact Sheet", neon: "Neon name" };
 const _admu = { q: "", list: null, id: null, d: null, gen: 0, all: null, total: 0, unverified: 0, filter: "all", allGen: 0, err: false,
   part: "overview", pd: {}, profile: "", sess: null, sd: null };   // (15.131) the part of the account shown, its data, the profile, an open session
-const admTabsHtml = () => `<div class="db-tabs adm-tabs" role="tablist">${[["stats", "Site stats"], ["users", "Users"], ["visitors", "Visitors"], ["rooms", "Rooms"], ["clubs", "Clubs"], ["lessons", "Lessons"], ["reports", "Reports"]].map(([k, l]) =>
+const admTabsHtml = () => `<div class="db-tabs adm-tabs" role="tablist">${[["stats", "Site Stats"], ["users", "Users"], ["visitors", "Visitors"], ["rooms", "Rooms"], ["clubs", "Clubs"], ["lessons", "Lessons"], ["reports", "Reports"]].map(([k, l]) =>
   `<button type="button" class="db-tab${(_adm.tab || "stats") === k ? " active" : ""}" role="tab" aria-selected="${(_adm.tab || "stats") === k}" data-adm-tab="${k}">${l}${k === "reports" && _admr.counts && _admr.counts.open ? ` <span class="adm-tabn num">${_admr.counts.open}</span>` : ""}${k === "lessons" && _adml.counts && _adml.counts.open ? ` <span class="adm-tabn num">${_adml.counts.open}</span>` : ""}</button>`).join("")}</div>`;
 function wireAdmTabs(c) {
   c.querySelectorAll("[data-adm-tab]").forEach((b) => b.onclick = () => { _adm.tab = b.dataset.admTab; renderAdmin(); window.qbWebPathSync?.(); });
@@ -17474,7 +18606,9 @@ function paintAdminUsers(c) {
 async function admLoadAll(more, fresh) {
   const my = ++_admu.allGen, from = more && _admu.all ? _admu.all.length : 0;
   _admu.loadingMore = !!more; if (more) paintAdmResults();
-  let d = null; try { d = await (fresh ? (u) => API.fetchRead(u).then(copyOf) : API.get)("/api/admin/users?limit=100&offset=" + from + (["unverified", "testers", "visitors"].includes(_admu.filter) ? "&filter=" + _admu.filter : "")); } catch (e) {}
+  // (15.169) the first page: what's kept (an earlier visit, one-click-ahead) at once, the server's after it if it differs
+  const again = () => { if (document.getElementById("adm-results") && _adm.tab === "users" && (_admu.all || []).length <= 100) admLoadAll(); };
+  let d = null; try { d = await (fresh ? (u) => API.fetchRead(u).then(copyOf) : more ? API.get : (u) => API.getQuick(u, again))("/api/admin/users?limit=100&offset=" + from + (["unverified", "testers", "visitors"].includes(_admu.filter) ? "&filter=" + _admu.filter : "")); } catch (e) {}
   if (my !== _admu.allGen) return;
   _admu.loadingMore = false;
   if (!d || !Array.isArray(d.users)) { _admu.err = true; if (!more) _admu.all = null; paintAdmResults(); return; }
@@ -17522,7 +18656,7 @@ function paintAdmResults() {
     el.innerHTML = _admu.err ? '<p class="adm-none">Couldn\'t load the accounts.</p>' : loadingBarHtml("");
   } else {
     el.innerHTML = (_admu.all.length ? _admu.all.map(admUserRow).join("") : `<p class="adm-none">${_admu.filter === "unverified" ? "Every account is verified." : _admu.filter === "testers" ? "No testers yet. Give the role on an account's page." : _admu.filter === "visitors" ? (_admu.counting ? "Still counting the visitors." : "No one without an account has saved anything yet.") : "No accounts yet."}</p>`) +
-      (_admu.all.length < _admu.total ? `<button type="button" class="btn btn-sm btn-ghost adm-more" id="adm-umore"${_admu.loadingMore ? " disabled" : ""}>${_admu.loadingMore ? "Loading…" : "Show more"}</button>` : "");
+      (_admu.all.length < _admu.total ? `<button type="button" class="btn btn-sm btn-ghost adm-more" id="adm-umore"${_admu.loadingMore ? ' disabled aria-busy="true"' : ""}>Show more</button>` : "");
     el.querySelector("#adm-umore")?.addEventListener("click", () => admLoadAll(true));
   }
   el.querySelectorAll("[data-adm-user]").forEach((b) => b.onclick = () => admOpen(b.dataset.admUser));
@@ -17594,7 +18728,7 @@ function paintAdmUser() {
       <form id="adm-give" class="adm-give"><select id="adm-sku" class="mode-input" aria-label="Product">${skus}</select><input id="adm-room" class="mode-input" placeholder="Room name" maxlength="24" hidden aria-label="Room name" autocapitalize="off" spellcheck="false"><button type="submit" class="btn btn-sm btn-primary">Give for free</button><span class="adm-msg" id="adm-give-msg" role="status"></span></form></section>
     <section class="fr-card adm-sec"><h3 class="eyebrow">Rooms</h3>${d.roomsReached ? (rooms || '<p class="adm-none">No rooms.</p>') : '<p class="adm-none">The game server can\'t be reached right now.</p>'}</section>
     <section class="fr-card adm-sec"><h3 class="eyebrow">Orders</h3>${orders ? `<div class="adm-scroll"><table class="adm-table"><thead><tr><th>Date</th><th>Product</th><th>Room</th><th>Paid</th><th>Status</th><th>Note</th></tr></thead><tbody>${orders}</tbody></table></div>` : '<p class="adm-none">No orders.</p>'}</section>
-    <section class="fr-card adm-sec"><h3 class="eyebrow">Stored on the server</h3>
+    <section class="fr-card adm-sec"><h3 class="eyebrow">Stored on the Server</h3>
       ${dd.error ? `<p class="adm-none">${escapeHtml(dd.error)}</p>` : `<div class="adm-tots">${[["Answers", dd.answers], ["Sessions", dd.sessions], ["Stars", dd.starred], ["Profiles", dd.profiles], ["Plugin entries", (dd.plugin || []).length]].map(([l, v]) => `<div class="adm-tot"><b class="num">${Number(v || 0).toLocaleString()}</b><small>${l}</small></div>`).join("")}</div>
       ${plug ? `<div class="adm-scroll"><table class="adm-table adm-plug"><thead><tr><th>Plugin</th><th>Key</th><th>Size</th><th>Starts with</th><th></th></tr></thead><tbody>${plug}</tbody></table></div>` : ""}`}</section>`;
   // ── wiring ──
@@ -17681,7 +18815,7 @@ function paintAdmVisitor(el, d) {
   const dd = d.data || {};
   const plug = (dd.plugin || []).map((p) => `<tr><td>${escapeHtml(p.plugin)}</td><td>${escapeHtml(p.key)}</td><td class="num">${admNum(p.bytes)} B</td><td class="adm-prev">${escapeHtml(p.preview)}</td></tr>`);
   el.innerHTML = admVisitorHeadHtml(d) + admPartsHtml() + `
-    <section class="fr-card adm-sec"><h3 class="eyebrow">Stored on the server</h3>
+    <section class="fr-card adm-sec"><h3 class="eyebrow">Stored on the Server</h3>
       ${dd.error ? `<p class="adm-none">${escapeHtml(dd.error)}</p>` : admTiles([["Answers", admNum(dd.answers)], ["Sessions", admNum(dd.sessions)], ["Stars", admNum(dd.starred)], ["Profiles", admNum(dd.profiles)], ["Plugin entries", admNum((dd.plugin || []).length)]]) +
         admTable(["Plugin", "Key", "#Size", "Starts with"], plug, "adm-plug")}
       <p class="adm-note">A visitor's time zone isn't known, so Stats and Progress count their days in UTC.</p></section>`;
@@ -17746,17 +18880,17 @@ function admStatsHtml(d) {
   const lbRow = (k, l) => { const r = lb && lb[k]; if (!r) return ""; return `<tr><td>${l}</td>${["q", "pts", "tu", "cor", "pw"].map((x) => `<td class="num">${r[x] == null ? "—" : admNum(r[x])}</td>`).join("")}<td class="num">${r.tu ? Math.round((r.cor / r.tu) * 100) + "%" : "—"}</td></tr>`; };
   const lbHtml = lb ? admTable(["", "#Questions", "#Points", "#TUH", "#Right", "#P", "#Acc"], [lbRow("week", "This week"), lbRow("month", "This month"), lbRow("alltime", "All time")].filter(Boolean)) + `<p class="adm-note">Counted ${escapeHtml(admAgo(lb.at || 0))}, as the leaderboards show it.</p>` : '<p class="adm-none">Not on the leaderboards yet.</p>';
   const head = ["", "#Questions", "#TUH", "#P", "#N", "#Acc", "#Points"];
-  return `<section class="fr-card adm-sec"><h3 class="eyebrow">All time</h3>${admTiles(admStatLine(s))}</section>
-    <section class="fr-card adm-sec"><h3 class="eyebrow">The last 30 days they played</h3>${bars}</section>
+  return `<section class="fr-card adm-sec"><h3 class="eyebrow">All Time</h3>${admTiles(admStatLine(s))}</section>
+    <section class="fr-card adm-sec"><h3 class="eyebrow">The Last 30 Days They Played</h3>${bars}</section>
     ${d.visitor ? "" : `<section class="fr-card adm-sec"><h3 class="eyebrow">Leaderboards</h3>${lbHtml}</section>`}
-    <section class="fr-card adm-sec"><h3 class="eyebrow">By category</h3>${admTable(["Category", ...head.slice(1)], admBreakdownRows(s.byCategory)) || '<p class="adm-none">Nothing yet.</p>'}</section>
-    <section class="fr-card adm-sec"><h3 class="eyebrow">By difficulty</h3>${admTable(["Difficulty", ...head.slice(1)], admBreakdownRows(Object.fromEntries(diffKeysOf(s.byDifficulty).map((k) => [k, s.byDifficulty[k]])), (k) => "Difficulty " + k)) || '<p class="adm-none">Nothing yet.</p>'}</section>`;
+    <section class="fr-card adm-sec"><h3 class="eyebrow">By Category</h3>${admTable(["Category", ...head.slice(1)], admBreakdownRows(s.byCategory)) || '<p class="adm-none">Nothing yet.</p>'}</section>
+    <section class="fr-card adm-sec"><h3 class="eyebrow">By Difficulty</h3>${admTable(["Difficulty", ...head.slice(1)], admBreakdownRows(Object.fromEntries(diffKeysOf(s.byDifficulty).map((k) => [k, s.byDifficulty[k]])), (k) => "Difficulty " + k)) || '<p class="adm-none">Nothing yet.</p>'}</section>`;
 }
 function admSessionsHtml(d) {
   const list = d.sessions || [];
   if (!list.length) return '<section class="fr-card adm-sec"><p class="adm-none">No practice sessions on this profile.</p></section>';
   const rows = list.map((s) => `<tr class="adm-srow${_admu.sess === s.session_id ? " on" : ""}" data-adm-sess="${escapeHtml(s.session_id)}" tabindex="0"><td>${escapeHtml(admTime(s.started_at))}</td><td>${escapeHtml(admDur((s.ended_at || 0) - (s.started_at || 0)))}</td><td class="num">${admNum(s.question_count)}</td><td class="num">${admNum(s.total_points)}</td><td class="adm-prev">${escapeHtml(s.categories || "")}</td></tr>`);
-  return `<section class="fr-card adm-sec"><h3 class="eyebrow">${admNum(list.length)} ${list.length === 1 ? "session" : "sessions"} <small class="adm-note">Click one to see its answers</small></h3>
+  return `<section class="fr-card adm-sec"><h3 class="eyebrow">${admNum(list.length)} ${list.length === 1 ? "Session" : "Sessions"} <small class="adm-note">Click one to see its answers</small></h3>
     ${admTable(["Started", "Length", "#Questions", "#Points", "Categories"], rows, "adm-sessions")}</section>
     <section class="fr-card adm-sec" id="adm-sess"${_admu.sess ? "" : " hidden"}>${_admu.sess ? admSessionHtml() : ""}</section>`;
 }
@@ -17766,7 +18900,7 @@ function admSessionHtml() {
   if (d.error) return `<p class="adm-none">${escapeHtml(d.error)}</p>`;
   const res = (e) => e.type === "bonus" ? (e.bonus_parts_correct || 0) + " parts" : !e.correct ? (Number(e.points) < 0 ? "Neg" : "Wrong") : Number(e.points) >= 15 ? "Power" : "Right";
   const rows = (d.entries || []).map((e) => `<tr><td>${escapeHtml(new Date(e.timestamp).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }))}</td><td>${e.type === "bonus" ? "Bonus" : "Tossup"}</td><td title="${escapeHtml(e.category_path || e.category || "")}"><div class="adm-cat">${escapeHtml(admCatShort(e.category_path || e.category || ""))}</div></td><td class="num">${shownDiff(e.difficulty) == null ? "—" : escapeHtml(String(e.difficulty))}</td><td>${escapeHtml(e.given_answer || "")}${e.prompt_reply ? `<small class="adm-note"> then ${escapeHtml(e.prompt_reply)}</small>` : ""}</td><td class="adm-prev">${escapeHtml(e.answer || "")}</td><td><span class="adm-res adm-res-${res(e).split(" ")[0].toLowerCase()}">${res(e)}</span></td><td class="num">${admNum(e.points)}</td><td class="num">${e.type === "bonus" || e.celerity == null ? "—" : Math.round(e.celerity * 100) + "%"}</td></tr>`);
-  return `<h3 class="eyebrow">This session's answers</h3>${admTiles(admStatLine(d.stats || {}))}
+  return `<h3 class="eyebrow">This Session's Answers</h3>${admTiles(admStatLine(d.stats || {}))}
     ${admTable(["Time", "Kind", "Category", "#Diff", "Their answer", "Answer line", "Result", "#Pts", "#Celerity"], rows, "adm-answers") || '<p class="adm-none">No answers.</p>'}`;
 }
 const admCatShort = (p) => { const a = String(p || "").split(" > ").filter(Boolean); return a.length > 2 ? a[0] + " › " + a[a.length - 1] : a.join(" › "); };
@@ -17795,9 +18929,9 @@ function admSettingsHtml(d) {
   const st = d.settings && typeof d.settings === "object" ? d.settings : null;
   const rows = st ? Object.keys(st).sort().map((k) => `<tr><td>${escapeHtml(k)}</td><td class="adm-val">${escapeHtml(admVal(st[k]))}</td></tr>`) : [];
   const saved = (d.saved || []).map((c) => `<tr><td>${escapeHtml(c.key)}</td><td class="num">${admNum(c.bytes)} B</td><td class="adm-prev">${escapeHtml(c.head)}</td></tr>`);
-  return `<section class="fr-card adm-sec"><h3 class="eyebrow">Practice setup</h3><p class="adm-note">What the Setup panel holds now (sessions don't keep their own settings, only each answer's category and difficulty).</p>
+  return `<section class="fr-card adm-sec"><h3 class="eyebrow">Practice Setup</h3><p class="adm-note">What the Setup panel holds now (sessions don't keep their own settings, only each answer's category and difficulty).</p>
       ${rows.length ? admTable(["Setting", "Value"], rows, "adm-kv") : '<p class="adm-none">Never changed from the defaults.</p>'}</section>
-    <section class="fr-card adm-sec"><h3 class="eyebrow">Everything else saved</h3>${admTable(["Key", "#Size", "Starts with"], saved) || '<p class="adm-none">Nothing else.</p>'}</section>`;
+    <section class="fr-card adm-sec"><h3 class="eyebrow">Everything Else Saved</h3>${admTable(["Key", "#Size", "Starts with"], saved) || '<p class="adm-none">Nothing else.</p>'}</section>`;
 }
 function admProgressHtml(d) {
   const s = d.stats || {}, p = d.powers || {}, a = d.activity || {};
@@ -17825,10 +18959,10 @@ function admSocialHtml(d) {
   const plugs = [...(d.installs || []).map((x) => [x.plugin, "Got it", x.at]), ...(d.likes || []).map((x) => [x.plugin, "Likes it", x.at])].map(([pl, what, at]) => `<tr><td>${escapeHtml(pl)}</td><td>${what}</td><td>${escapeHtml(admWhen(at))}</td></tr>`);
   return `<section class="fr-card adm-sec"><h3 class="eyebrow">Friends · ${admNum((d.friends || []).length)}</h3>${friends ? `<ul class="adm-people">${friends}</ul>` : '<p class="adm-none">No friends yet.</p>'}${pend ? `<h4 class="adm-sub">Requests</h4><ul class="adm-people">${pend}</ul>` : ""}</section>
     <section class="fr-card adm-sec"><h3 class="eyebrow">Organizations</h3>${admTable(["Organization", "Role", "Teams", "Joined", "Left"], clubs) || '<p class="adm-none">Not in an organization.</p>'}</section>
-    <section class="fr-card adm-sec"><h3 class="eyebrow">Question reports · ${admNum((d.reports || []).length)}</h3>${admTable(["Sent", "Kind", "Reason", "Status", "Answer line"], reports) || '<p class="adm-none">No reports.</p>'}</section>
-    <section class="fr-card adm-sec"><h3 class="eyebrow">Sign-ins</h3>${admTable(["Started", "Where", "Now"], logins) || '<p class="adm-none">No sign-ins kept.</p>'}</section>
-    <section class="fr-card adm-sec"><h3 class="eyebrow">Private leaderboards</h3>${admTable(["Name", "Owner", "They are", "#Members", "Made"], boards) || '<p class="adm-none">None.</p>'}</section>
-    <section class="fr-card adm-sec"><h3 class="eyebrow">Store plugins</h3>${admTable(["Plugin", "", "When"], plugs) || '<p class="adm-none">None.</p>'}</section>`;
+    <section class="fr-card adm-sec"><h3 class="eyebrow">Question Reports · ${admNum((d.reports || []).length)}</h3>${admTable(["Sent", "Kind", "Reason", "Status", "Answer line"], reports) || '<p class="adm-none">No reports.</p>'}</section>
+    <section class="fr-card adm-sec"><h3 class="eyebrow">Sign-Ins</h3>${admTable(["Started", "Where", "Now"], logins) || '<p class="adm-none">No sign-ins kept.</p>'}</section>
+    <section class="fr-card adm-sec"><h3 class="eyebrow">Private Leaderboards</h3>${admTable(["Name", "Owner", "They are", "#Members", "Made"], boards) || '<p class="adm-none">None.</p>'}</section>
+    <section class="fr-card adm-sec"><h3 class="eyebrow">Store Plugins</h3>${admTable(["Plugin", "", "When"], plugs) || '<p class="adm-none">None.</p>'}</section>`;
 }
 // ── (15.131) Clubs (admins): every organization (its owner, size, teams, diagnostics) and one in full (members,
 // teams and who's on them, invites, requests, diagnostics), and every private leaderboard. Read only. ──
@@ -17849,7 +18983,7 @@ async function renderAdminClubs(c) {
   c.querySelector("#admc-find").addEventListener("submit", (e) => e.preventDefault());
   paintAdmClubList(); paintAdmClub();
   const my = ++_admc.gen;
-  let d = null; try { d = await API.get("/api/admin/clubs"); } catch (e) {}
+  let d = null; try { d = await API.getQuick("/api/admin/clubs", () => { if (_adm.tab === "clubs" && document.getElementById("admc-list")) renderAdminClubs(document.getElementById("admin-container")); }); } catch (e) {}   // (15.169) kept first
   if (my !== _admc.gen) return;
   _admc.d = d && !d.error ? d : { error: (d && d.error) || "Couldn't load the organizations." };
   paintAdmClubList(); paintAdmClub();
@@ -17869,7 +19003,7 @@ function paintAdmClubList() {
 }
 async function admOpenClub(id) {
   _admc.id = id; _admc.od = null; paintAdmClubList(); paintAdmClub();
-  let d = null; try { d = await API.get("/api/admin/club?id=" + encodeURIComponent(id)); } catch (e) {}
+  let d = null; try { d = await API.getQuick("/api/admin/club?id=" + encodeURIComponent(id), () => { if (_admc.id === id && document.getElementById("admc-org")) admOpenClub(id); }); } catch (e) {}   // (15.169) kept first
   if (_admc.id !== id) return;
   _admc.od = d && !d.error ? d : { error: (d && d.error) || "Couldn't load that organization." };
   paintAdmClub();
@@ -17879,7 +19013,7 @@ function paintAdmClub() {
   if (!_admc.id) {
     const boards = ((_admc.d && _admc.d.boards) || []).map((b) => `<tr><td>${escapeHtml(b.name)}</td><td>${b.owner ? `<button type="button" class="adm-link" data-adm-open="${escapeHtml(b.ownerId)}">@${escapeHtml(b.owner)}</button>` : "—"}</td><td class="num">${admNum(b.members)}</td><td class="num">${admNum(b.pending)}</td><td>${escapeHtml(admWhen(b.at))}</td></tr>`);
     el.innerHTML = `<p class="adm-none">Pick an organization to see its members, teams and diagnostics.</p>
-      <section class="fr-card adm-sec"><h3 class="eyebrow">Private leaderboards · ${admNum(((_admc.d && _admc.d.boards) || []).length)}</h3>${admTable(["Name", "Owner", "#Members", "#Invited", "Made"], boards) || '<p class="adm-none">None yet.</p>'}</section>`;
+      <section class="fr-card adm-sec"><h3 class="eyebrow">Private Leaderboards · ${admNum(((_admc.d && _admc.d.boards) || []).length)}</h3>${admTable(["Name", "Owner", "#Members", "#Invited", "Made"], boards) || '<p class="adm-none">None yet.</p>'}</section>`;
     admWireOpenUser(el); return;
   }
   const d = _admc.od;
@@ -17902,7 +19036,7 @@ function paintAdmClub() {
     <section class="fr-card adm-sec"><h3 class="eyebrow">Teams</h3>${admTable(["Team", "Captain", "#Players", "On it", "Teams board"], teams) || '<p class="adm-none">No teams.</p>'}</section>
     <section class="fr-card adm-sec"><h3 class="eyebrow">Members · ${admNum(live.length)}</h3>${admTable(["Name", "Role", "Teams", "Joined"], live.map(mrow))}</section>
     ${gone.length ? `<section class="fr-card adm-sec"><h3 class="eyebrow">Left · ${admNum(gone.length)}</h3>${admTable(["Name", "Role", "Teams", "Joined", "Left"], gone.map(mrow))}</section>` : ""}
-    <section class="fr-card adm-sec"><h3 class="eyebrow">Invites and requests</h3>${admTable(["", "Who", "By", "Team", "When"], inv) || '<p class="adm-none">None waiting.</p>'}</section>
+    <section class="fr-card adm-sec"><h3 class="eyebrow">Invites and Requests</h3>${admTable(["", "Who", "By", "Team", "When"], inv) || '<p class="adm-none">None waiting.</p>'}</section>
     <section class="fr-card adm-sec"><h3 class="eyebrow">Diagnostics</h3>${admTable(["Made", "Team", "Format", "Where", "Status", "#TU / B", "#Players", "Released", "Made by"], diags) || '<p class="adm-none">None yet.</p>'}</section>`;
   admWireOpenUser(el);
 }
@@ -17914,7 +19048,7 @@ async function renderAdminLessons(c) {
   if (!c.querySelector(".adm-lpage")) c.innerHTML = `<div class="adm-page adm-lpage">${admTabsHtml()}<div id="adml-body">${loadingBarHtml("")}</div></div>`;
   wireAdmTabs(c);
   const my = ++_adml.gen;
-  let d = null; try { d = await API.get("/api/admin/lessons?status=" + _adml.status + "&limit=100"); } catch (e) {}
+  let d = null; try { d = await API.getQuick("/api/admin/lessons?status=" + _adml.status + "&limit=100", () => { if (_adm.tab === "lessons" && document.getElementById("adml-body")) renderAdminLessons(document.getElementById("admin-container")); }); } catch (e) {}   // (15.169) kept first
   if (my !== _adml.gen || !document.getElementById("adml-body")) return;
   _adml.d = d && !d.error ? d : { error: (d && d.error) || "Couldn't load the lessons' numbers." };
   if (_adml.d.counts) _adml.counts = _adml.d.counts;
@@ -17955,14 +19089,14 @@ function paintAdminLessons(c) {
   const none = !d.onSite && !(d.all && d.all.views) ? `<p class="adm-note adm-lnone">Lessons aren't on the website yet. Their views and reports show here once they are.</p>` : "";
   body.innerHTML = `${none}
     <div class="adm-cards adm-lcards">${tile("Views today", d.today)}${tile("Views, 7 days", d.week)}${tile("Views, 30 days", d.month)}${tile("Views, all time", d.all)}</div>
-    <section class="fr-card adm-chart"><div class="adm-chart-head"><h2>Lesson views</h2><small>last 30 days</small></div><div class="adm-bars">${bars}</div></section>
-    <section class="fr-card adm-sec"><h3 class="eyebrow">Levels read, 30 days</h3>${levels ? `<div class="adm-chips">${levels}</div>` : '<p class="adm-none">Nothing read yet.</p>'}</section>
+    <section class="fr-card adm-chart"><div class="adm-chart-head"><h2>Lesson Views</h2><small>last 30 days</small></div><div class="adm-bars">${bars}</div></section>
+    <section class="fr-card adm-sec"><h3 class="eyebrow">Levels Read, 30 Days</h3>${levels ? `<div class="adm-chips">${levels}</div>` : '<p class="adm-none">Nothing read yet.</p>'}</section>
     <div class="adm-lgrid">
-      <section class="fr-card adm-sec"><h3 class="eyebrow">Most read lessons, 30 days</h3>${admTable(["Lesson", "Pack", "#Views", "#Readers"], lessons) || '<p class="adm-none">Nothing read yet.</p>'}</section>
-      <section class="fr-card adm-sec"><h3 class="eyebrow">Packs, 30 days</h3>${admTable(["Pack", "#Views", "#Readers"], packs) || '<p class="adm-none">Nothing read yet.</p>'}</section>
+      <section class="fr-card adm-sec"><h3 class="eyebrow">Most Read Lessons, 30 Days</h3>${admTable(["Lesson", "Pack", "#Views", "#Readers"], lessons) || '<p class="adm-none">Nothing read yet.</p>'}</section>
+      <section class="fr-card adm-sec"><h3 class="eyebrow">Packs, 30 Days</h3>${admTable(["Pack", "#Views", "#Readers"], packs) || '<p class="adm-none">Nothing read yet.</p>'}</section>
     </div>
-    <section class="fr-card adm-sec adm-readers"><h3 class="eyebrow">Readers, 30 days</h3>${(d.readers || []).length ? `<div class="adm-rlist">${d.readers.map(reader).join("")}</div>` : '<p class="adm-none">Nobody has read a lesson yet.</p>'}</section>
-    <section class="adm-lreports"><div class="adm-lrhead"><h2>Reports and feedback</h2>${seg}</div>
+    <section class="fr-card adm-sec adm-readers"><h3 class="eyebrow">Readers, 30 Days</h3>${(d.readers || []).length ? `<div class="adm-rlist">${d.readers.map(reader).join("")}</div>` : '<p class="adm-none">Nobody has read a lesson yet.</p>'}</section>
+    <section class="adm-lreports"><div class="adm-lrhead"><h2>Reports and Feedback</h2>${seg}</div>
       ${(d.reports || []).length ? (d.reports || []).map(rep).join("") : `<p class="adm-none">${_adml.status === "open" ? "Nothing open." : "None."}</p>`}</section>`;
   body.querySelectorAll("[data-adml-status]").forEach((b) => b.onclick = () => { _adml.status = b.dataset.admlStatus; renderAdminLessons(c); });
   body.querySelectorAll("[data-adml-act]").forEach((b) => b.onclick = () => {
@@ -17989,10 +19123,14 @@ function admWireOpenUser(el) {
 const _admm = { d: null, show: "live", gen: 0, t: 0 };
 const ADMM_KIND = { free: "Room", bought: "Bought room", official: "Official room", diag: "Diagnostic" };
 async function renderAdminRooms(c) {
+  // (15.169) the rooms as they were last seen here (Keep) at once, the server's a moment later
+  if (!_admm.d) { const k = Keep.get("adm:rooms"); if (k && k.d) _admm.d = k.d; }
   if (!c.querySelector(".adm-mpage")) { c.innerHTML = `<div class="adm-page adm-mpage">${admTabsHtml()}<div id="admm-body">${loadingBarHtml("")}</div></div>`; wireAdmTabs(c); if (_admm.d) paintAdminRooms(); }
   const my = ++_admm.gen;
   let d = null; try { d = await API.get("/api/admin/mp/rooms"); } catch (e) {}
   if (my !== _admm.gen || !document.getElementById("admm-body")) return;
+  if (d && !d.error) Keep.set("adm:rooms", d);
+  else if (_admm.d && !_admm.d.error) d = _admm.d;   // (what's shown stays when the server can't say)
   _admm.d = d && !d.error ? d : { error: (d && d.error) || "Couldn't load the rooms." };
   paintAdminRooms();
   clearTimeout(_admm.t);
@@ -18041,7 +19179,12 @@ async function renderAdmin() {
   if (_adm.tab === "clubs") { renderAdminClubs(c); return; }
   if (_adm.tab === "lessons") { renderAdminLessons(c); return; }
   if (_adm.tab === "rooms") { renderAdminRooms(c); return; }
-  if (!c.querySelector(".adm-page") || c.querySelector(".adm-users, .adm-rpage, .adm-vpage")) c.innerHTML = loadingBarHtml("Loading…");
+  // (15.169) its tabs at once, outlines of its cards and chart while the numbers come (kept ones paint in this frame)
+  if (!c.querySelector(".adm-page") || c.querySelector(".adm-users, .adm-rpage, .adm-vpage, .adm-lpage, .adm-mpage")) {
+    c.innerHTML = `<div class="adm-page">${admTabsHtml()}<div class="sk-page" aria-busy="true"><div class="adm-cards">` + ADM_METRICS.map(([, l]) => `<div class="fr-card adm-card"><small>${escapeHtml(l)}</small><b class="num">${skBar("4ch", "sk-big")}</b><span>${skBar("8ch")}</span></div>`).join("") +
+      `</div><section class="fr-card adm-chart"><div class="sk sk-block" style="height:180px"></div></section><section class="fr-card adm-totals">${SKEL.rows(4)}</section></div></div>`;
+    wireAdmTabs(c);
+  }
   loadAdmGeo();
   let d;
   try { d = await API.getQuick("/api/admin/stats", () => quietRedraw("admin-screen", () => { if (_adm.tab === "stats") renderAdmin(); })); } catch (e) { d = { error: "Couldn't reach onlinequiz.net." }; }
@@ -18098,8 +19241,13 @@ function admRegionOf(cc) {
 }
 async function loadAdmGeo() {
   const my = ++_admg.gen;
-  const [d, map] = await Promise.all([API.get("/api/admin/geo").catch(() => null), _admg.map ? Promise.resolve(_admg.map) : API.get("/api/admin/worldmap").catch(() => null)]);
+  // (15.169) what this browser had (the counts in Keep, the map in KeepBig) at once, the server's behind it
+  if (!_admg.d) { const k = Keep.get("adm:geo"); if (k && k.d) _admg.d = k.d; }
+  const mapP = _admg.map ? Promise.resolve(_admg.map) : KeepBig.get("adm:worldmap").then((k) => (k && k.d && k.d.paths ? k.d : API.get("/api/admin/worldmap").then((m) => { if (m && m.paths) KeepBig.set("adm:worldmap", m); return m; }))).catch(() => null);
+  if (_admg.d) mapP.then((m) => { if (my === _admg.gen && m && m.paths && !_admg.map) { _admg.map = m; _admg.err = false; paintAdmGeo(); } });
+  const [d, map] = await Promise.all([API.get("/api/admin/geo").catch(() => null), mapP]);
   if (my !== _admg.gen) return;
+  if (d && !d.error) Keep.set("adm:geo", d);
   if (map && map.paths) _admg.map = map;
   _admg.d = d && !d.error ? d : null; _admg.err = !_admg.d || !_admg.map;
   paintAdmGeo();
@@ -18114,7 +19262,7 @@ function admGeoCounts() {
 function paintAdmGeo() {
   const el = document.getElementById("adm-geo"); if (!el) return;
   const seg = (key, opts) => `<div class="seg" role="group">${opts.map(([k, l]) => `<button type="button" data-adm-g${key}="${k}" aria-pressed="${_admg[key] === k}">${l}</button>`).join("")}</div>`;
-  const head = `<div class="adm-chart-head adm-geo-head"><h2>Where players are</h2><small>the server is in Singapore</small>
+  const head = `<div class="adm-chart-head adm-geo-head"><h2>Where Players Are</h2><small>the server is in Singapore</small>
     <span class="adm-geo-ctl">${seg("show", [["accounts", "Accounts"], ["visitors", "Signed out"], ["all", "Everyone"]])}${seg("when", [["30", "30 days"], ["all", "All time"]])}</span></div>`;
   if (!_admg.d || !_admg.map) { el.innerHTML = head + (_admg.err ? '<p class="adm-none">Couldn\'t load where players are.</p>' : loadingBarHtml("")); wireAdmGeo(el); return; }
   const counts = admGeoCounts(), m = _admg.map;
@@ -18156,9 +19304,10 @@ function wireAdmGeo(el) {
 const _admv = { list: null, total: 0, signedUp: 0, all: false, more: false, gen: 0, err: null, loadingMore: false };
 async function renderAdminVisitors(c, more) {
   const my = ++_admv.gen, from = more && _admv.list ? _admv.list.length : 0;
-  if (!more && !c.querySelector(".adm-vpage")) { c.innerHTML = `<div class="adm-page adm-vpage">${admTabsHtml()}<div id="adm-vbody">${loadingBarHtml("Loading…")}</div></div>`; wireAdmTabs(c); if (_admv.list) paintAdminVisitors(); }
+  if (!more && !c.querySelector(".adm-vpage")) { c.innerHTML = `<div class="adm-page adm-vpage">${admTabsHtml()}<div id="adm-vbody">${loadingBarHtml()}</div></div>`; wireAdmTabs(c); if (_admv.list) paintAdminVisitors(); }
   _admv.loadingMore = !!more; if (more) paintAdminVisitors();
-  let d = null; try { d = await API.get("/api/admin/visitors?limit=100&offset=" + from + (_admv.all ? "&all=1" : "")); } catch (e) {}
+  const vu = "/api/admin/visitors?limit=100&offset=" + from + (_admv.all ? "&all=1" : "");
+  let d = null; try { d = await (from ? API.get(vu) : API.getQuick(vu, () => { if (_adm.tab === "visitors" && document.getElementById("adm-vbody") && (_admv.list || []).length <= 100) renderAdminVisitors(document.getElementById("admin-container")); })); } catch (e) {}   // (15.169) kept first
   if (my !== _admv.gen || !document.querySelector("#admin-screen.active") || _adm.tab !== "visitors") return;
   _admv.loadingMore = false;
   if (!d || d.error || !Array.isArray(d.visitors)) { _admv.err = (d && d.error) || "Couldn't load the visitors."; if (!more) _admv.list = null; }
@@ -18174,7 +19323,7 @@ function paintAdminVisitors() {
   else if (!_admv.list.length) body = '<p class="adm-none">No visitors yet. They\'re kept from 15.108 on.</p>';
   else body = `<section class="fr-card adm-recent"><div class="adm-scroll"><table class="adm-table adm-vtable"><thead><tr><th>Last seen</th><th>First seen</th><th>Country</th><th>IP address</th><th>Visits</th>${_admv.all ? "<th>Account</th>" : ""}</tr></thead><tbody>${_admv.list.map((v) =>
     `<tr><td>${escapeHtml(admAgo(v.lastAt))}</td><td>${escapeHtml(admAgo(v.firstAt))}</td><td>${escapeHtml(v.country ? admCountry(v.country) : "Not known")}</td><td class="adm-ip">${escapeHtml(v.ip || "")}</td><td class="num">${Number(v.visits || 0).toLocaleString()}</td>${_admv.all ? `<td>${v.signedUp ? `<button type="button" class="adm-link" data-adm-vuser="${escapeHtml(v.signedUp.id)}">${escapeHtml(v.signedUp.handle ? "@" + v.signedUp.handle : v.signedUp.displayName || "their account")}</button>` : ""}</td>` : ""}</tr>`).join("")}</tbody></table></div></section>` +
-    (_admv.list.length < _admv.total ? `<button type="button" class="btn btn-sm btn-ghost adm-more" id="adm-vmore"${_admv.loadingMore ? " disabled" : ""}>${_admv.loadingMore ? "Loading…" : "Show more"}</button>` : "");
+    (_admv.list.length < _admv.total ? `<button type="button" class="btn btn-sm btn-ghost adm-more" id="adm-vmore"${_admv.loadingMore ? ' disabled aria-busy="true"' : ""}>Show more</button>` : "");
   el.innerHTML = head + body;
   el.querySelectorAll("[data-adm-vall]").forEach((b) => b.onclick = () => { const all = b.dataset.admVall === "1"; if (all === _admv.all) return; _admv.all = all; _admv.list = null; paintAdminVisitors(); renderAdminVisitors(document.getElementById("admin-container")); });
   el.querySelector("#adm-vmore")?.addEventListener("click", () => renderAdminVisitors(document.getElementById("admin-container"), true));
@@ -18187,10 +19336,11 @@ function paintAdminVisitors() {
 const _admr = { status: "open", list: null, counts: null, err: null, more: false, gen: 0, open: new Set() };
 async function renderAdminReports(c, more) {
   const my = ++_admr.gen;
-  if (!more && !c.querySelector(".adm-rpage")) { c.innerHTML = `<div class="adm-page adm-rpage">${admTabsHtml()}${loadingBarHtml("Loading…")}</div>`; wireAdmTabs(c); }
+  if (!more && !c.querySelector(".adm-rpage")) { c.innerHTML = `<div class="adm-page adm-rpage">${admTabsHtml()}${loadingBarHtml()}</div>`; wireAdmTabs(c); }
   let d = null;
   const from = more ? (_admr.list || []).length : 0;
-  try { d = await API.get("/api/admin/reports?status=" + _admr.status + "&limit=50&offset=" + from); } catch (e) { d = { error: "Couldn't reach onlinequiz.net." }; }
+  const ru = "/api/admin/reports?status=" + _admr.status + "&limit=50&offset=" + from;
+  try { d = await (from ? API.get(ru) : API.getQuick(ru, () => { if (_adm.tab === "reports" && document.querySelector(".adm-rpage") && (_admr.list || []).length <= 50) renderAdminReports(document.getElementById("admin-container")); })); } catch (e) { d = { error: "Couldn't reach onlinequiz.net." }; }   // (15.169) kept first
   if (my !== _admr.gen || !document.querySelector("#admin-screen.active") || _adm.tab !== "reports") return;
   if (!d || d.error) _admr.err = d && d.error === "Not found" ? "Nothing here." : (d && d.error) || "Couldn't load the reports.";
   else { _admr.err = null; _admr.list = more ? (_admr.list || []).concat(d.reports || []) : (d.reports || []); _admr.counts = d.counts || null; _admr.more = (d.reports || []).length === 50; }
@@ -18334,7 +19484,7 @@ async function renderFriends(note) {
   // (15.164) the kept list at once (one-click-ahead keeps it), then the server's (after the app's sync) if it differs
   const kept = !note ? API.peek("/api/friends") : null;
   if (kept && !kept.error) paintFriends(c, kept, note);
-  else if (!c.querySelector(".fr-page")) c.innerHTML = loadingBarHtml("Loading friends…");
+  else if (!c.querySelector(".fr-page")) c.innerHTML = skelFriends();
   if (_cloudOn) await cloudSyncNow();   // the app: your own numbers include what you just did
   let d;
   try { d = await API.getNew("/api/friends"); } catch (e) { d = { error: "Couldn't reach onlinequiz.net." }; }
@@ -18345,6 +19495,7 @@ async function renderFriends(note) {
 }
 function paintFriends(c, d, note) {
   const typed = (c.querySelector("#fr-handle") || {}).value || "";   // a redraw keeps what's being typed
+  const typing = !!document.activeElement && document.activeElement.id === "fr-handle" && c.contains(document.activeElement);   // (15.169) and where
   const me = d.me || {};
   const av = (h) => `<span class="fr-av">${escapeHtml(String(h || "?")[0].toUpperCase())}</span>`;
   const avN = (h, n) => `<span class="fr-av"${avatarStyle(n)}>${escapeHtml(String(h || "?")[0].toUpperCase())}</span>`;
@@ -18353,7 +19504,7 @@ function paintFriends(c, d, note) {
   const board = rows.map((f, i) => {
     const s = f.summary || {}, w = s.week || {};
     const nm = f.you ? (Account.user && Account.user.displayName) || f.handle : f.displayName || f.handle;
-    return `<div class="fr-row${f.you ? " fr-you" : ""}" data-user="${escapeHtml(f.handle || "")}"${f.handle ? ` data-ahead="${escapeHtml(profileUrl(f.handle))}"` : ""} data-user-name="${escapeHtml(nm || "")}" data-user-neon="${escapeHtml((f.you ? myNeon() : f.neon) || "")}"><span class="fr-rank num">${i + 1}</span>${avN(nm, f.you ? myNeon() : f.neon)}<span class="fr-name"><b>${neonName(nm || "", f.you ? myNeon() : f.neon)}</b>${f.you ? '<span class="badge">You</span>' : ""}<small>@${escapeHtml(f.handle || "")} · ${s.lastActive ? "active " + escapeHtml(relTime(s.lastActive)) : "no practice yet"}</small></span>` +
+    return `<div class="fr-row${f.you ? " fr-you" : ""}" data-user="${escapeHtml(f.handle || "")}"${f.handle ? ` data-ahead="${escapeHtml(profileUrl(f.handle))}"` : ""} data-user-name="${escapeHtml(nm || "")}" data-user-neon="${escapeHtml((f.you ? myNeon() : f.neon) || "")}"><span class="fr-rank num">${i + 1}</span>${avN(nm, f.you ? myNeon() : f.neon)}<span class="fr-name"><b>${neonName(nm || "", f.you ? myNeon() : f.neon)}</b>${window.QBPlay ? window.QBPlay.chipFor(f.level) : ""}${f.you ? '<span class="badge">You</span>' : ""}<small>@${escapeHtml(f.handle || "")} · ${s.lastActive ? "active " + escapeHtml(relTime(s.lastActive)) : "no practice yet"}</small></span>` +
       `<span class="fr-stat"><b class="num">${num(w.questions)}</b><small>this week</small></span>` +
       `<span class="fr-stat"><b class="num">${w.accuracy == null ? "—" : w.accuracy + "%"}</b><small>accuracy</small></span>` +
       `<span class="fr-stat"><b class="num">${num(s.today)}</b><small>today</small></span>` +
@@ -18367,12 +19518,13 @@ function paintFriends(c, d, note) {
       `<form class="fr-add" id="fr-add"><input class="mode-input" id="fr-handle" placeholder="Their username" autocomplete="off" spellcheck="false" autocapitalize="off" maxlength="21"><button type="submit" class="btn btn-primary">Add friend</button></form>` +
       `<div class="fr-msg" id="fr-msg" role="status">${note ? escapeHtml(note) : ""}</div></section>` +
     (reqs ? `<section class="fr-sec"><h2 class="eyebrow">Requests</h2><div class="fr-list">${reqs}</div></section>` : "") +
-    `<section class="fr-sec"><h2 class="eyebrow">This week</h2><div class="fr-list fr-board">${board}</div>` +
+    `<section class="fr-sec"><h2 class="eyebrow">This Week</h2><div class="fr-list fr-board">${board}</div>` +
       (d.friends && d.friends.length ? "" : '<p class="fr-empty">No friends yet.</p>') + `</section>` +
     (sent ? `<section class="fr-sec"><h2 class="eyebrow">Sent</h2><div class="fr-list">${sent}</div></section>` : "") +
   `</div>`;
   tipInto(c.querySelector(".fr-page"), "friends");
-  if (typed) { const i = c.querySelector("#fr-handle"); if (i) i.value = typed; }
+  if (window.QBPlay && window.QBPlay.friendsMoments) window.QBPlay.friendsMoments(c);   // (15.168) the friends' big moments, testers
+  if (typed || typing) { const i = c.querySelector("#fr-handle"); if (i) { i.value = typed; if (typing) i.focus({ preventScroll: true }); } }
   aheadIn(c);   // (15.164) the cards of the players in view
   _frIncoming = (d.incoming || []).map((f) => f.handle); friendsSeen();   // looked at: the dots go
   noteFriendRelations(d);
@@ -18382,7 +19534,7 @@ function paintFriends(c, d, note) {
     renderFriends(okNote || "");
   };
   // a link anyone can open to be friends with you at once (web/links.mjs)
-  document.getElementById("fr-link")?.addEventListener("click", () => window.QBClubs?.shareDialog?.({ title: "Your friend link", note: "Anyone who opens this link can add you as a friend right away. A new link turns the old one off.", req: { kind: "friend" } }));
+  document.getElementById("fr-link")?.addEventListener("click", () => window.QBClubs?.shareDialog?.({ title: "Your Friend Link", note: "Anyone who opens this link can add you as a friend right away. A new link turns the old one off.", req: { kind: "friend" } }));
   document.getElementById("fr-add").addEventListener("submit", (e) => {
     e.preventDefault();
     const h = document.getElementById("fr-handle").value.trim().replace(/^@/, "");
@@ -18412,12 +19564,14 @@ const signedInNow = () => !!(Account.available && Account.user);
 AHEAD_OF["title-screen"] = () => {
   const urls = ["/api/sets", "/api/starred"];
   if (!freqTags()) urls.push(freqAhead(_freqType, 0));
+  if (window.QBTopics && QBTopics.warmList) urls.push({ k: "tags-list", run: () => QBTopics.warmList() });   // (15.169) the Tags tab's
   if (Account.available) for (const [p] of lbPeriods().slice(3)) urls.push(_lbUrl(p));
   return urls;
 };
 // Database: its tabs; Frequency's other kinds and pages; the set or packet open, the packets beside it
 AHEAD_OF["database-screen"] = () => {
   const urls = ["/api/sets", "/api/starred"];
+  if (window.QBTopics && QBTopics.warmList) urls.push({ k: "tags-list", run: () => QBTopics.warmList() });   // (15.169) the Tags tab's
   if (!freqTags()) {
     urls.push(freqAhead(_freqType, 0));
     if (state.dbTab === "frequency") { for (const t of ["tossup", "bonus", "both"]) if (t !== _freqType) urls.push(freqAhead(t, 0)); if (_freqPage > 0) urls.push(freqAhead(_freqType, _freqPage - 1)); urls.push(freqAhead(_freqType, _freqPage + 1)); }
@@ -18457,6 +19611,34 @@ AHEAD_OF["admin-screen"] = () => {
 // Plugins: the Store's list (extensions.js)
 AHEAD_OF["extensions-screen"] = () => (window.QB && QB.preloadStore ? [{ k: "plugin-store", run: () => QB.preloadStore() }] : []);
 // Friends and Leaderboards' players come from their rows (data-user); the top bar's pages from warmReads
+// (15.169) A link's page, fetched as the pointer reaches it or it takes focus (the top bar, its menu, the home's
+// buttons), so even a first visit to a page usually opens on its data: a few reads each, the kept ones skipped
+const AHEAD_GO = {
+  stats: () => (needsAccount() ? [] : [statsUrl(null), ...AHEAD_OF["stats-screen"]()]),
+  player: () => (needsAccount() ? [] : [...AHEAD_OF["player-screen"](), ...(IS_WEB ? [{ k: "trials", run: loadTrialInfo }] : [])]),
+  streaks: () => (needsAccount() ? [] : [activityUrl()]),
+  trials: () => (needsAccount() || !IS_WEB ? [] : [{ k: "trials", run: loadTrialInfo }]),
+  leaderboards: () => (Account.available ? [_lbUrl(_lb.period), ...(Account.user ? ["/api/friends"] : [])] : []),
+  friends: () => (signedInNow() ? ["/api/friends"] : []),
+  clubs: () => AHEAD_OF["clubs-screen"](),
+  "db-sets": () => ["/api/sets"],
+  "db-starred": () => (needsAccount() ? [] : ["/api/starred"]),
+  "db-frequency": () => (freqTags() ? [] : [freqAhead(_freqType, 0)]),
+  "db-topics": () => (window.QBTopics && QBTopics.warmList ? [{ k: "tags-list", run: () => QBTopics.warmList() }] : []),
+  download: () => (IS_WEB ? [{ k: "download", run: () => fetch("/download/latest.json", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((d) => { if (d) Keep.set("dl:latest", d); }).catch(() => {}) }] : []),
+  plugins: () => AHEAD_OF["extensions-screen"](),
+  admin: () => AHEAD_OF["admin-screen"]().slice(0, 1), "admin-users": () => AHEAD_OF["admin-screen"]().slice(1, 2), "admin-reports": () => AHEAD_OF["admin-screen"]().slice(2, 3),
+  "admin-visitors": () => AHEAD_OF["admin-screen"]().slice(3, 4), "admin-clubs": () => AHEAD_OF["admin-screen"]().slice(4, 5), "admin-lessons": () => AHEAD_OF["admin-screen"]().slice(5, 6),
+};
+{
+  const near = (e) => {
+    const b = e.target && e.target.closest && e.target.closest("[data-go], #tb-plugins"); if (!b || b.disabled) return;
+    const f = AHEAD_GO[b.id === "tb-plugins" ? "plugins" : b.dataset.go]; if (!f) return;
+    try { ahead(f(), true); } catch (err) {}
+  };
+  document.addEventListener("pointerover", near, { passive: true });
+  document.addEventListener("focusin", near);
+}
 
 // ── Download page (website only) ──
 // /download/latest.json sits next to the installers on the server
@@ -18493,8 +19675,24 @@ function dlSteps(os, info) {
 async function renderDownload() {
   const host = $("#download-container");
   if (!host) return;
+  // (15.169) the installers this browser saw last (Keep) at once, the server's list behind them; the first time, the
+  // visitor's own card with outlines where its version and buttons go
+  const kept = IS_WEB ? Keep.get("dl:latest") : null;
+  if (kept && kept.d) paintDownload(host, kept.d);
+  else if (!host.querySelector(".dl-page")) {
+    const os = dlVisitorOs();
+    host.innerHTML = `<div class="dl-page"><section class="dl-card dl-mine sk-card" aria-busy="true"><div class="dl-ico" aria-hidden="true">${ic("monitor", 28)}</div><div class="dl-main"><h2>${os === "other" ? "OfflineQuiz" : "OfflineQuiz for " + escapeHtml(DL_OS[os])}</h2>` +
+      `<div class="dl-meta">${skBar("22ch")}</div></div><div class="dl-btns">${skBar("200px", "sk-btn")}</div></section></div>`;
+  }
   let info = null;
   try { const r = await fetch("/download/latest.json", { cache: "no-store" }); if (r.ok) info = await r.json(); } catch (e) {}
+  if (info && IS_WEB) Keep.set("dl:latest", info);
+  else if (!info && kept && kept.d) return;   // (what's shown stays when the server can't say)
+  if (kept && kept.d && JSON.stringify(kept.d) === JSON.stringify(info)) return;
+  if (!document.body.contains(host)) return;
+  paintDownload(host, info);
+}
+function paintDownload(host, info) {
   // older latest.json: a single Apple-silicon installer
   const builds = info ? (Array.isArray(info.builds) ? info.builds : info.file ? [{ os: "mac", arch: "arm64", kind: "dmg", file: info.file, size: info.size }] : []) : [];
   const mine = dlVisitorOs();
@@ -18521,7 +19719,7 @@ async function renderDownload() {
       ${builds.length ? order.map((os, i) => card(os, i === 0 && os === mine)).join("") : '<section class="dl-card"><div class="dl-main"><h2>OfflineQuiz</h2><div class="dl-meta">Not available right now</div></div></section>'}
       ${mine !== "other" && steps.length && builds.some((b) => b.os === mine) ? `
       <section class="dl-steps">
-        <h3>Opening it the first time</h3>
+        <h3>Opening It the First Time</h3>
         <ol>${steps.map((t) => "<li>" + t + "</li>").join("")}</ol>
       </section>` : ""}
     </div>`;
@@ -18642,7 +19840,7 @@ function lockForDbUpdate() {
   if (pane && !document.getElementById("db-lock")) {
     pane.insertAdjacentHTML("afterbegin",
       '<div class="db-lock" id="db-lock" role="status"><span class="db-lock-ic" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5.5" rx="8" ry="3"/><path d="M4 5.5v6.5c0 1.66 3.58 3 8 3s8-1.34 8-3V5.5"/><path d="M4 12v6.5c0 1.66 3.58 3 8 3s8-1.34 8-3V12"/></svg></span>' +
-      '<div class="db-lock-txt"><h3>New question database</h3><p>This version of OfflineQuiz needs it. It opens as soon as the download finishes.</p></div></div>');
+      '<div class="db-lock-txt"><h3>New Question Database</h3><p>This version of OfflineQuiz needs it. It opens as soon as the download finishes.</p></div></div>');
     const st = document.getElementById("update-status");
     (st || pane).insertAdjacentHTML(st ? "afterend" : "beforeend", '<div class="db-lock-retry" id="db-lock-retry" hidden><button type="button" class="btn btn-primary" id="db-lock-retry-btn">Download</button></div>');
     document.getElementById("db-lock-retry-btn").addEventListener("click", () => dbLockStart());
@@ -19014,7 +20212,7 @@ window.QBSelect = QBSelect;
 
 init();
 // what's earned already, so the first result's achievements pop up at once
-setTimeout(() => { achLiveLoad().catch(() => {}); }, 1200);
+afterFirstScreen(() => setTimeout(() => { achLiveLoad().catch(() => {}); }, 1200));
 QBSelect.start();
 
 // Anything that scrolls (a page under the top bar, the Database's results, a list, a window…) fades

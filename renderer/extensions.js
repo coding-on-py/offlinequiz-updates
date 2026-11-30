@@ -237,6 +237,16 @@
       "tg26-harvest": '<path d="M3.5 10.5 12 4l8.5 6.5V20h-17z"/><path d="M9 20v-6h6v6"/><path d="M9 14l6 6M15 14l-6 6"/><path d="M10.5 9.5h3"/>',
       "tg26-grain": '<path d="M14.5 3.5a7.5 7.5 0 1 1-8.2 11.3"/><path d="M14.5 3.5c-3.1.9-5.3 3.4-5.4 6.6"/><path d="M6.3 14.8l-2.8 5.7"/>',
       "tg26-feast": '<path d="M2.5 6.5c4.3 1.1 8.3 4.6 9.8 10.8"/><path d="M2.5 6.5c1.6 4.1 6.2 9.3 12.4 9.8"/><path d="M2.5 6.5 2 8"/><circle cx="16.6" cy="13.6" r="2.1"/><circle cx="19.3" cy="17.2" r="1.8"/><path d="M13.6 18.8c1.1 1.6 2.7 2.1 4.3 1.6"/>',
+      // (15.165) Christmas 2026: a candle, a nutcracker, the star over Bethlehem, Santa's hat, the stable, a harp,
+      // a snowflake, a fir
+      "xm26-carol": '<path d="M9.5 10h5v9.5h-5z"/><path d="M12 10V8"/><path d="M12 8c-1.1-1-1.1-2.5 0-4 1.1 1.5 1.1 3 0 4z"/><path d="M6 19.5h12l-1.6 2H7.6z"/>',
+      "xm26-nutcracker": '<path d="M8.5 9.5V4.2h7v5.3"/><path d="M7.5 9.5h9"/><rect x="8.5" y="9.5" width="7" height="7.5" rx="1"/><path d="M8.5 13.6h7"/><path d="M10.2 11.5h.01M13.8 11.5h.01"/><path d="M10 17v4M14 17v4"/><path d="M11 4.2V2.8h2v1.4"/>',
+      "xm26-magi": '<path d="M7.5 3.2l1.3 2.7 3 .4-2.2 2 .5 3L7.5 9.8 4.9 11.3l.5-3-2.2-2 3-.4z"/><path d="M10.6 10.2 20.5 20M12.6 8.6l8.3 8.3M9 12.2l7.3 7.6"/>',
+      "xm26-nick": '<path d="M4.5 17.5c1.4-5.8 4.6-10.4 9.6-11.8 2.8-.8 4.9.6 5.5 3.6"/><path d="M14.4 5.8c.9 2.6 1.4 6 1.4 11.7"/><rect x="3" y="17" width="14.5" height="3.5" rx="1.75"/><circle cx="19.8" cy="11.2" r="1.7"/>',
+      "xm26-nativity": '<path d="M3 11.5 12 5l9 6.5"/><path d="M5 10.2V20h14v-9.8"/><path d="M8 20v-3.5c0-1.2 1-2 2-2h4c1 0 2 .8 2 2V20"/><path d="M9.5 14.5l2.5 2.5 2.5-2.5"/><path d="M12 1.5v2M11 2.5h2"/>',
+      "xm26-messiah": '<path d="M6 21V4.5c5.5 0 9.6 4.4 12.4 10.4L20 21z"/><path d="M9 7v14M12 8.6V21M15 11.6V21"/>',
+      "xm26-winter": '<path d="M12 2.5v19M3.8 7.2l16.4 9.6M3.8 16.8l16.4-9.6"/><path d="M9.7 4.3 12 6.4l2.3-2.1M9.7 19.7 12 17.6l2.3 2.1M4.6 10.4l3.1-.7-1-3M19.4 13.6l-3.1.7 1 3M4.6 13.6l3.1.7-1 3M19.4 10.4l-3.1-.7 1-3"/>',
+      "xm26-evergreen": '<path d="M12 2.5 7.5 9h2.6L6 14.5h3L5 20h14l-4-5.5h3L13.9 9h2.6z"/><path d="M12 20v2.5"/>',
     };
     for (var ek in EVENT) if (!ICONS[ek]) ICONS[ek] = svg(EVENT[ek]);
     // (15.107) no two achievements look alike: where two drew the same thing (three crowns, two torii, two temples,
@@ -334,7 +344,14 @@
     return String(css).replace(/asset:([^\s"')]+)/g, (m, name) => assetUrl(id, name.trim()) || m);
   }
   function loadStore(key) { try { return JSON.parse(localStorage.getItem(key)) || []; } catch { return []; } }
-  function saveStore(key, val) { try { localStorage.setItem(key, JSON.stringify(val)); } catch (e) { console.error("[QB] save failed", e); } }
+  // (15.169) a full storage: what pages kept between visits (app.js Keep) makes room for the plugins
+  function saveStore(key, val) {
+    let s = null;
+    try { s = JSON.stringify(val); localStorage.setItem(key, s); } catch (e) {
+      try { if (s != null && window.QBKeep) { window.QBKeep.clear(); localStorage.setItem(key, s); return; } } catch (e2) {}
+      console.error("[QB] save failed", e);
+    }
+  }
   const persistFields = (x) => ({ id: x.id, name: x.name, version: x.version, author: x.author, description: x.description, filename: x.filename, code: x.code, enabled: x.enabled,
     ...(x.icon ? { icon: x.icon } : {}), ...(x.guide ? { guide: x.guide } : {}) });
   function savePlugins() { saveStore(PLUGINS_KEY, QB._plugins.filter((p) => !p._builtin).map(persistFields)); }
@@ -445,7 +462,7 @@
   async function pluginSource(id) {
     try {
       if (WEBSITE) {
-        if (!QB._store.list) { const r = await fetch("/api/plugin-store", { cache: "no-store" }); if (r.ok) QB._store.list = ((await r.json()) || {}).plugins || []; }
+        if (!QB._store.list || QB._store.kept) { const r = await fetch("/api/plugin-store", { cache: "no-store" }); if (r.ok) storeGot(((await r.json()) || {}).plugins || []); }
         const item = (QB._store.list || []).find((x) => x.id === id); if (!item) return null;
         const z = await fetch("/store/" + encodeURIComponent(item.file)); return z.ok ? new Uint8Array(await z.arrayBuffer()) : null;
       }
@@ -542,10 +559,12 @@
   QB._importError = null; QB._importZone = null;
   const importFail = (msg) => { QB._importError = msg; };
 
-  // Shared indeterminate loading bar (CSS lives in the base app's style.css).
+  // (15.169) What a plugin shows while its data is on its way: outlines of rows (app.js loadingBarHtml, the app's
+  // SKEL), never a bar and a "Loading" line. The label stays for screen readers.
   QB.loadingBarHtml = (label) => {
-    const esc = (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;");
-    return `<div class="qb-loading"><div class="qb-loadbar"><div class="qb-loadbar-fill"></div></div><span>${esc(label || "Loading…")}</span></div>`;
+    const esc = (s) => String(s == null ? "" : s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
+    const rows = typeof loadingBarHtml === "function" ? loadingBarHtml() : '<div class="sk-rows" aria-hidden="true"></div>';
+    return '<div class="qb-wait" role="status" aria-label="' + esc(label && !/^loading/i.test(label) ? label : "Getting it ready") + '">' + rows + "</div>";
   };
 
   // Right-click context menu. items: [{label, onClick, danger, hint}] plus
@@ -1578,7 +1597,8 @@
       QB._emit("plugins:ready");
     });
     if (WEBSITE) {
-      setTimeout(storeAutoUpdate, 2500);
+      // (15.169) once the first screen is done (app.js afterFirstScreen), and only with a Store plugin to keep current
+      Promise.resolve(QB._host.afterFirstScreen ? QB._host.afterFirstScreen() : null).then(() => setTimeout(storeAutoUpdate, 2500));
       // what the app (or another tab) changed shows up when this tab is looked at again
       document.addEventListener("visibilitychange", () => { if (!document.hidden && PD.data) QB.reloadPluginData(); });
     }
@@ -1588,10 +1608,11 @@
   // brings its fixes and its guide); Manage still turns them on and off. (The app gets
   // its plugins with app updates.)
   async function storeAutoUpdate() {
+    if (!QB._plugins.some((x) => !x._builtin)) return;   // nothing from the Store here
     try {
       const r = await fetch("/api/plugin-store", { cache: "no-store" }); if (!r.ok) return;
       const list = ((await r.json()) || {}).plugins || [];
-      if (!QB._store.list) QB._store.list = list;
+      storeGot(list);
       let n = 0;
       for (const item of list) {
         const have = QB._plugins.find((x) => x.id === item.id && !x._builtin);
@@ -1813,7 +1834,7 @@ QB.registerTheme({
       // ── Styling for our custom appearance panel ──
       ".dls-panel{display:flex;flex-direction:column;gap:16px;align-items:stretch}" +
       ".dls-cols{display:flex;flex-wrap:wrap;gap:16px 48px;align-items:flex-start}" +
-      ".dls-h{font-size:11px;font-weight:700;letter-spacing:1px;color:var(--text-muted);text-transform:uppercase;margin-bottom:6px}" +
+      ".dls-h{font-size:12px;font-weight:700;color:var(--text-muted);margin-bottom:6px}" +
       ".dls-pals{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px}" +
       ".dls-pal{display:flex;align-items:center;gap:10px;padding:10px;border:2px solid var(--border);border-radius:12px;background:var(--bg-tertiary);cursor:pointer;transition:border-color 120ms,transform 120ms}" +
       ".dls-pal:hover{transform:translateY(-1px)}" +
@@ -1884,13 +1905,13 @@ QB.registerTheme({
               '<div><div class="dls-h">Font</div><div class="dls-seg" id="dls-font">' +
                 '<button data-font="sans" class="' + (font === "sans" ? "sel" : "") + '">Sans</button>' +
                 '<button data-font="serif" class="' + (font === "serif" ? "sel" : "") + '">Serif</button></div></div>' +
-              '<div><div class="dls-h">Filters panel side</div><div class="dls-seg" id="dls-side">' +
+              '<div><div class="dls-h">Filters Panel Side</div><div class="dls-seg" id="dls-side">' +
                 '<button data-side="left" class="' + (side === "left" ? "sel" : "") + '">Left</button>' +
                 '<button data-side="right" class="' + (side === "right" ? "sel" : "") + '">Right</button></div></div>' +
               '<div><div class="dls-h">Effects</div><label class="dls-toggle"><input type="checkbox" id="dls-shadow"' + (shadow ? " checked" : "") + "> Card shadows</label></div>" +
             "</div>" +
             '<details class="dls-more" id="dls-more"' + (moreOpen ? " open" : "") + '>' +
-              '<summary><span class="dls-h" style="margin:0">More colors</span></summary>' +
+              '<summary><span class="dls-h" style="margin:0">More Colors</span></summary>' +
               '<div class="dls-grid">' + rows + "</div>" +
               '<button class="dls-btn" id="dls-clearall">Reset all custom colors</button>' +
             "</details>" +
@@ -1946,11 +1967,15 @@ QB.registerTheme({
     const rows = location === "practice" || location === "voice";
     if (rows && def.type === "toggle")
       return '<label class="checkbox-row"><input type="checkbox"' + idAttr + (val ? " checked" : "") + "> " + esc(def.label) + "</label>";
+    // (round 6) a stored value that's none of the options shows the default (Reading Style said "The app's font" while
+    // its code read an empty value as Book)
+    const pickOf = (opts) => (opts.some((o) => (o && o.value != null ? o.value : o) == val) ? val : def.default);
     if (rows && def.type === "select") {
       let opts = typeof def.options === "function" ? def.options() : (def.options || []);
       if (!Array.isArray(opts)) opts = [];
+      const cur = pickOf(opts);
       return '<div class="slider-group"><span class="sg-label">' + esc(def.label) + '</span><select class="mode-input"' + idAttr + ">" +
-        opts.map((o) => { const v = o.value != null ? o.value : o; const l = o.label != null ? o.label : o; return '<option value="' + esc(v) + '"' + (val == v ? " selected" : "") + ">" + esc(l) + "</option>"; }).join("") + "</select></div>";
+        opts.map((o) => { const v = o.value != null ? o.value : o; const l = o.label != null ? o.label : o; return '<option value="' + esc(v) + '"' + (cur == v ? " selected" : "") + ">" + esc(l) + "</option>"; }).join("") + "</select></div>";
     }
     let control = "";
     if (def.type === "toggle") {
@@ -1958,8 +1983,9 @@ QB.registerTheme({
     } else if (def.type === "select") {
       let opts = typeof def.options === "function" ? def.options() : (def.options || []);
       if (!Array.isArray(opts)) opts = [];
+      const cur = pickOf(opts);
       control = '<select class="ext-setting-input"' + idAttr + ">" +
-        opts.map((o) => { const v = o.value != null ? o.value : o; const l = o.label != null ? o.label : o; return '<option value="' + esc(v) + '"' + (val == v ? " selected" : "") + ">" + esc(l) + "</option>"; }).join("") + "</select>";
+        opts.map((o) => { const v = o.value != null ? o.value : o; const l = o.label != null ? o.label : o; return '<option value="' + esc(v) + '"' + (cur == v ? " selected" : "") + ">" + esc(l) + "</option>"; }).join("") + "</select>";
     } else if (def.type === "color") {
       control = '<input type="color" class="ext-setting-color"' + idAttr + ' value="' + esc(val || "#000000") + '">';
     } else if (def.type === "swatches") {
@@ -2010,8 +2036,6 @@ QB.registerTheme({
     });
   }
 
-  // "Voice Answers" → "Voice answers"; a word in capitals (TTS) or with one inside (QBReader) stays
-  const sentenceCase = (t) => String(t || "").split(" ").map((w, i) => (i && /^[A-Z][a-z]+$/.test(w) ? w.toLowerCase() : w)).join(" ");
   function renderSettingsInto(container, location) {
     if (!container) return;
     const exts = QB._themes.filter((t) => t.enabled).concat(QB._plugins.filter((p) => p.enabled));
@@ -2029,10 +2053,10 @@ QB.registerTheme({
         '<div data-settings-section="' + esc(ext.id + ":" + s.id) + '"></div>'
       ).join("");
       if (!inner && !sectionHtml) return;
-      // Setup's own sections: a sentence-case label ("Voice answers") over the rows
+      // Setup's own sections: the plugin's name in Title Case ("Voice Answers", as every title and header is) over the rows
       // (15.73) each under its plugin's icon and name, so which settings are whose is plain at a glance
       const ico = '<span class="esg-ico" aria-hidden="true">' + (iconSvg(ext.icon || (ext._manifest && ext._manifest.icon), 14) || esc(mono(ext.name))) + "</span>";
-      if (location === "practice" || location === "voice") html += '<div class="ext-settings-group ext-practice-group"><div class="filter-label esg-label">' + ico + esc(sentenceCase(ext.name)) + '</div><div class="fp-checks">' + (inner || "") + "</div>" + sectionHtml + "</div>";
+      if (location === "practice" || location === "voice") html += '<div class="ext-settings-group ext-practice-group"><div class="filter-label esg-label">' + ico + esc(ext.name) + '</div><div class="fp-checks">' + (inner || "") + "</div>" + sectionHtml + "</div>";
       else html += '<div class="ext-settings-group esg-card"><div class="ext-settings-group-title">' + ico + "<span>" + esc(ext.name) + '</span><span class="esg-kind">' + (ext.type === "theme" || QB._themes.includes(ext) ? "Theme" : "Plugin") + "</span></div>" + (inner || "") + sectionHtml + "</div>";
     });
     container.innerHTML = html;
@@ -2249,7 +2273,7 @@ QB.registerTheme({
     // (15.73) a plugin's link opened before the Store was: its list first, then the guide
     if (!have && WEBSITE && QB._store && !QB._store.list) {
       fetch("/api/plugin-store", { cache: "no-store" }).then((r) => (r.ok ? r.json() : {})).catch(() => ({}))
-        .then((j) => { if (!QB._store.list) QB._store.list = (j && j.plugins) || []; QB.openPluginGuide(id); });
+        .then((j) => { storeGot((j && j.plugins) || []); QB.openPluginGuide(id); });
       return;
     }
     const item = ((QB._store && QB._store.list) || []).find((x) => x.id === id);
@@ -2436,20 +2460,56 @@ QB.registerTheme({
     return '<div class="sc-shot sc-hero" aria-hidden="true" style="--g:' + esc(color) + '">' + piconHtml(item, color, " sc-hero-ico") + "</div>";
   }
   // (15.164) the Store's list, fetched before its tab is opened too (app.js one-click-ahead, from the Plugins page)
+  // (15.169) The website keeps the list it had (app.js KeepBig, IndexedDB): the Store opens on it at once after a
+  // reload, the server's list comes behind it (once a visit) and the cards are drawn again only if it differs
+  const STORE_KEPT = "store:web";
+  // the server's list, however it came (the Store, a plugin's guide, the plugins' own updates): shown, and kept
+  function storeGot(list) {
+    const st = QB._store;
+    if (!Array.isArray(list)) return;
+    const was = st.list && st.kept ? JSON.stringify(st.list) : null;
+    if (!st.list || st.kept) { st.list = list; st.kept = false; }
+    if (WEBSITE && window.QBKeepBig && list.length) window.QBKeepBig.set(STORE_KEPT, list);
+    if (was && was !== JSON.stringify(list) && QB._extTab === "store" && document.querySelector("#extensions-screen.active")) QB.renderScreen();
+  }
+  QB.storeKept = () => {
+    const st = QB._store;
+    if (!WEBSITE || st.keptP || !window.QBKeepBig) return st.keptP || Promise.resolve();
+    st.keptP = window.QBKeepBig.get(STORE_KEPT).then((k) => {
+      if (k && Array.isArray(k.d) && k.d.length && !st.list) { st.list = k.d; st.kept = true; if (QB._extTab === "store" && document.querySelector("#extensions-screen.active")) QB.renderScreen(); }
+    }).catch(() => {});
+    return st.keptP;
+  };
   QB.preloadStore = () => {
     const st = QB._store;
-    if (st.list || st.loading || st.err) return Promise.resolve();
+    if ((st.list && !st.kept) || st.loading || st.err) return Promise.resolve();
     st.loading = true;
+    const was = st.list ? JSON.stringify(st.list) : "";
     const load = WEBSITE ? fetch("/api/plugin-store", { cache: "no-store" }).then((r) => { if (!r.ok) throw new Error("HTTP " + r.status); return r.json(); }).then((d) => (d && d.plugins) || []) : appStoreList();
-    return load.then((list) => { st.list = list; }).catch(() => { st.err = true; })
-      .then(() => { st.loading = false; if (QB._extTab === "store") QB.renderScreen(); });
+    return load.then((list) => {
+      if (WEBSITE) storeGot(list); else { st.list = list; st.kept = false; }
+    }).catch(() => { if (!st.list) st.err = true; else st.kept = false; })
+      .then(() => { st.loading = false; if (QB._extTab === "store" && (!was || was !== JSON.stringify(st.list))) QB.renderScreen(); });
   };
+  // (15.169) the Store as it'll stand while its first list is on its way: the search box, the kinds, outlines of cards
+  function storeSkelHtml() {
+    const bar = (w, cls) => '<span class="sk' + (cls ? " " + cls : "") + '" style="width:' + w + '"></span>';
+    const W = [62, 48, 70, 55, 66, 51];
+    const card = (i) => '<article class="sc-card sk-card" aria-hidden="true"><div class="sc-shot"><span class="sk sk-block" style="height:100%;width:100%;display:block"></span></div>' +
+      '<div class="sc-body"><h3 class="sc-name">' + bar(W[i % 6] + "%", "sk-t") + '</h3><div class="sc-by">' + bar("40%") + '</div><p class="sc-desc">' + bar("94%", "sk-line") + bar((W[(i + 2) % 6] + 20) + "%", "sk-line") + '</p>' +
+      '<div class="sc-tags">' + bar("52px", "sk-chip") + bar("64px", "sk-chip") + bar("46px", "sk-chip") + '</div><div class="sc-foot">' + bar("64px", "sk-btn") + "</div></div></article>";
+    return '<div class="sc-bar"><label class="sc-search">' + SICO.search + '<input type="search" placeholder="Search plugins" aria-label="Search plugins" autocomplete="off" spellcheck="false" disabled></label>' +
+      '<div class="sc-types" role="group" aria-label="Kind of plugin"><button type="button" class="chip on" disabled aria-pressed="true">All</button>' +
+      GROUP_ORDER.filter((g) => g !== "Other").map((g) => '<button type="button" class="chip" disabled aria-pressed="false"><span class="dot" style="--c:' + esc(GROUP_COLOR[g]) + '"></span>' + esc(g) + "</button>").join("") + "</div></div>" +
+      '<div class="sc-grid">' + Array.from({ length: 9 }, (_, i) => card(i)).join("") + "</div>";
+  }
   function storeHtml() {
     const st = QB._store;
+    if (st.kept && !st.loading) QB.preloadStore();   // (15.169) on the kept list: the server's next
     if (!st.list) {
       if (st.err) return '<div class="ext-empty-state">Couldn\'t reach the Store <button type="button" class="btn btn-sm" data-store-reload>Try again</button></div>';
       QB.preloadStore();
-      return '<div class="ext-empty-state">Loading…</div>';
+      return storeSkelHtml();
     }
     if (!st.list.length) return '<div class="ext-empty-state">The Store is empty right now</div>';
     // (15.63: no download or like counts on the cards; a search box over them instead, which filters as you type)
@@ -2832,7 +2892,8 @@ function __qbMain(ctx) {
       try { var v = localStorage.getItem("qb-mp-device"); if (!v) { v = Math.random().toString(36).slice(2) + Date.now().toString(36); localStorage.setItem("qb-mp-device", v); } return v; } catch (e) { return ""; }
     }
     function helloMsg() {
-      var m = { t: "hello", name: myName, spectate: mySpec, avatar: myAv(), handle: myHandle(), device: deviceId() };
+      // selOnce (15.170): this page keeps the room's last Setup selection, so the game server sends it only when it changes
+      var m = { t: "hello", name: myName, spectate: mySpec, avatar: myAv(), handle: myHandle(), device: deviceId(), selOnce: 1 };
       if (myTicket) m.ticket = myTicket;
       if (myPassword && myPasswordFor === String(lobby).toLowerCase()) m.password = myPassword;
       return m;
@@ -3030,7 +3091,7 @@ function __qbMain(ctx) {
 
     // ── page (mirrors the practice screen) ──
     page = ctx.registerPage({
-      id: "lobby", navLabel: "Multiplayer", title: "MULTIPLAYER",
+      id: "lobby", navLabel: "Multiplayer", title: "Multiplayer",
       onShow: function (el) { body = el; el.classList.add("mp-flush"); render(); }, onHide: function () { returnPanel(); },
     });
     function active() { return page && page.screenEl && page.screenEl.classList.contains("active"); }
@@ -3194,7 +3255,7 @@ function __qbMain(ctx) {
       if (body.querySelector("#mp-disconnect")) return;
       var el = document.createElement("div");
       el.id = "mp-disconnect"; el.className = "mp-disconnect"; el.setAttribute("role", "alert");
-      el.innerHTML = '<div class="mp-disc-box"><div class="mp-disc-title">Lost the connection to the room</div>' +
+      el.innerHTML = '<div class="mp-disc-box"><div class="mp-disc-title">Lost the Connection to the Room</div>' +
         '<div class="mp-disc-sub">' + (lan ? "Check that you're on the host's Wi-Fi, then rejoin." : "Check your internet connection, then rejoin.") + ' Your seat and score are kept.</div>' +
         '<div class="mp-disc-actions"><button type="button" class="btn btn-ghost" id="mp-discleave">Leave</button><button type="button" class="btn btn-primary" id="mp-rejoin">Rejoin</button></div></div>';
       area.appendChild(el);
@@ -3285,22 +3346,34 @@ function __qbMain(ctx) {
       roomInfo = null; roomOpErr = ""; showPw = false; pwPending = false; pwDraft = null; pwErr = "";
       if (!rejoining) { dxInfo = null; dxDone = null; }
       if (inDiag()) mySpec = false;   // a diagnostic seats its players (its hosts watch) by account
-      // who's signed in must be known first (a direct /multiplayer/<room> visit can get here sooner):
-      // a signed-in player never joins under a guest name
-      if (ctx.host && ctx.host.whenAccountKnown) { try { await Promise.race([ctx.host.whenAccountKnown(), new Promise(function (r) { setTimeout(r, 5000); })]); } catch (e) {} }
-      var stNow = (ctx.host && ctx.host.getState && ctx.host.getState()) || {};
-      if (stNow.web && stNow.account) myName = stNow.account.displayName || stNow.account.handle;
-      if (!lan) await getTicket();   // a bought room lets its members in by their account
-      // the door first: a bought room that's members only, or needs a password this account doesn't
-      // have to type, says so here — before anything opens (preloaded, so usually no wait)
-      var dc = lan ? null : await Promise.race([doorInfo(lobby), new Promise(function (r) { setTimeout(function () { r(null); }, 2500); })]);
-      if (dc && dc.owned && !dc.member && (dc.access === "members" || (dc.access === "password" && !(myPassword && myPasswordFor === String(lobby).toLowerCase())))) {
-        var dcode = lobby;
-        markBusy(false); lobby = ""; admitting = false;
-        door = { code: dcode, need: dc.access === "password" ? "password" : "member", signedIn: !!acctOf() };
-        render();
-        return;
-      }
+      // (15.170) The connection opens at once, and what its hello needs (who's signed in, their ticket, a bought room's
+      // door) is worked out meanwhile: they went one after another and only then the connection, two round trips or
+      // more longer from far away. joinRelay holds the room's welcome (and anything after it) until `ready` says go.
+      var gen = ++joinGen, code = lobby;
+      var ready = (async function () {
+        try {
+          // who's signed in must be known first (a direct /multiplayer/<room> visit can get here sooner):
+          // a signed-in player never joins under a guest name
+          if (ctx.host && ctx.host.whenAccountKnown) { try { await Promise.race([ctx.host.whenAccountKnown(), new Promise(function (r) { setTimeout(r, 5000); })]); } catch (e) {} }
+          if (gen !== joinGen) return false;
+          var stNow = (ctx.host && ctx.host.getState && ctx.host.getState()) || {};
+          if (stNow.web && stNow.account) myName = stNow.account.displayName || stNow.account.handle;
+          if (!lan) await getTicket();   // a bought room lets its members in by their account
+          // the door: a bought room that's members only, or needs a password this account doesn't have to type, says
+          // so here, before the room is shown (preloaded, so usually no wait); the connection, open already, is dropped
+          var dc = lan ? null : await Promise.race([doorInfo(code), new Promise(function (r) { setTimeout(function () { r(null); }, 2500); })]);
+          if (gen !== joinGen || lobby !== code) return false;
+          if (dc && dc.owned && !dc.member && (dc.access === "members" || (dc.access === "password" && !(myPassword && myPasswordFor === String(code).toLowerCase())))) {
+            try { if (ws) { ws.onclose = null; ws.onmessage = null; ws.onerror = null; ws.close(); } } catch (e) {}
+            ws = null;
+            markBusy(false); lobby = ""; admitting = false;
+            door = { code: code, need: dc.access === "password" ? "password" : "member", signedIn: !!acctOf() };
+            render();
+            return false;
+          }
+          return true;
+        } catch (e) { return gen === joinGen; }
+      })();
       // until the room lets us in, the page stays on the lobby ("Joining …"), never the room
       if (!lan && gameServerUrl() && gameServerUrl() !== "off" && !rejoining) admitting = true;
       // Fresh log: on (re)join the host replays every entry, so keeping the old
@@ -3312,13 +3385,14 @@ function __qbMain(ctx) {
       // a room on the game server that dropped: try the game server again (not the backup relay — that
       // would be an empty room of its own)
       // an offline room: the host's own server (the hosting app brings its key)
-      if (lan) joinRelay(lan.url, null, lan.key ? "?key=" + encodeURIComponent(lan.key) : "");
-      else if (rejoining && wasServer && srv && srv !== "off") joinRelay(srv, function () { serverMode = true; showDisconnected(); });
+      if (lan) joinRelay(lan.url, null, lan.key ? "?key=" + encodeURIComponent(lan.key) : "", ready);
+      else if (rejoining && wasServer && srv && srv !== "off") joinRelay(srv, function () { serverMode = true; showDisconnected(); }, "", ready);
       // a diagnostic room lives only on the game server: no backup relay (it would be an empty room)
-      else if (srv && srv !== "off") joinRelay(srv, inDiag() ? dxUnreachable : function () { joinRelay(relayUrl()); });
+      else if (srv && srv !== "off") joinRelay(srv, inDiag() ? dxUnreachable : function () { joinRelay(relayUrl(), null, "", ready); }, "", ready);
       else if (inDiag()) dxUnreachable();
-      else joinRelay(relayUrl());
+      else joinRelay(relayUrl(), null, "", ready);
     }
+    var joinGen = 0;   // (15.170) the latest join: an older one still working out its hello stands down
     function dxUnreachable() {
       admitting = false; lobby = ""; ws = null; markBusy(false);
       render();
@@ -3354,7 +3428,8 @@ function __qbMain(ctx) {
     }
     // ── relay transport: one outbound WebSocket per player ──
     // `fallback` runs instead of an error when this server never answers.
-    function joinRelay(relay, fallback, query) {
+    // ready (15.170): join's promise of the hello's details; the welcome and what follows wait for it (false: drop this)
+    function joinRelay(relay, fallback, query, ready) {
       setStatus("Connecting…");
       var base = relay.replace(/\/+$/, "");
       if (/^https?:/i.test(base)) base = base.replace(/^http/i, "ws").replace(/^HTTPS/i, "wss");
@@ -3372,8 +3447,25 @@ function __qbMain(ctx) {
         fallback();
       };
       if (fallback) setTimeout(giveUp, 6000);   // no welcome in 6 s: use the relay
+      var held = null;   // the welcome and what came after it, while `ready` is still out
       sock.onmessage = function (ev) {
         var m; try { m = JSON.parse(ev.data); } catch (e) { return; }
+        if (held) { held.push(m); return; }
+        if (m.t === "welcome" && ready) {
+          opened = true;
+          held = [m];
+          var go = function (ok) {
+            var q = held || []; held = null;
+            if (ok === false || ws !== sock) { try { sock.onclose = null; sock.onmessage = null; sock.onerror = null; sock.close(); } catch (e) {} if (ws === sock) ws = null; return; }
+            ready = null;
+            q.forEach(onMsg);
+          };
+          ready.then(go, function () { go(true); });
+          return;
+        }
+        onMsg(m);
+      };
+      function onMsg(m) {
         if (m.t === "welcome") {
           opened = true;
           // (15.139) watching: only a game server that knows watchers (it says so) hears the watch hello; anything
@@ -3421,7 +3513,7 @@ function __qbMain(ctx) {
           return;
         }
         if (m.t === "hostleft") { setStatus("The host left and the lobby closed."); }
-      };
+      }
       sock.onclose = function () {
         if (!opened && fallback) { giveUp(); return; }
         if (!opened) setStatus(lan ? "Couldn't reach the offline room. Check that you're on the host's Wi-Fi." : "Couldn't reach the relay. Check the URL and that the worker is deployed.");
@@ -4654,6 +4746,7 @@ function __qbMain(ctx) {
     }
     function renderForm() {
       if (LAN_PAGE) { renderLanForm(); return; }
+      keptLobby();   // (15.169) the lists this browser saw last, painted at once
       // The website: an account plays under its display name; a signed-out
       // player is "Player" + four digits (kept for this visit). The app: the name
       // last used here, else the account's display name, else the profile's.
@@ -4692,16 +4785,17 @@ function __qbMain(ctx) {
             '<label class="checkbox-row"><input type="checkbox" id="mp-spectate"> Join as spectator</label>' +
             '<button type="button" class="btn btn-lg btn-go" id="mp-join">' + (offline ? "Create offline room" : "Join/Create Room") + '</button>' +
           "</section>" +
-          (offline ? '<section class="mp-card mp-lan-join" id="mp-lan-join"><h2 class="eyebrow">Join an offline room ' + lanHelpBtn("Join the host\u2019s Wi-Fi, then type the address their room shows. Click for how to set up Wi-Fi.") + "</h2>" +
+          (offline ? '<section class="mp-card mp-lan-join" id="mp-lan-join"><h2 class="eyebrow">Join an Offline Room ' + lanHelpBtn("Join the host\u2019s Wi-Fi, then type the address their room shows. Click for how to set up Wi-Fi.") + "</h2>" +
             '<div class="mp-lan-join-row"><input id="mp-lan-addr" class="code-input" placeholder="192.168.2.1:4747" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" inputmode="url" aria-label="The host\u2019s address"><button type="button" class="btn btn-go" id="mp-lan-go">Join</button></div></section>' : "") +
           '<div class="mp-status" id="mp-status">' + (offline ? '<span class="mp-offline-note">You\u2019re offline, so online rooms are hidden.</span>' : "") + '</div>' +
           (offline ? "" :
           // a nudge to the room you can own, all the way down the page
           '<a class="mp-own-teaser" id="mp-own-teaser" href="#mp-shop" hidden>Want a room that stays yours for good?<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></a>' +
-          '<section class="mp-recent mp-mine" id="mp-my-rooms" hidden><h2 class="eyebrow">Your rooms</h2><div class="list" id="mp-my-list"></div></section>' +
-          '<section class="mp-recent mp-public mp-official" id="mp-official" hidden><h2 class="eyebrow">Official rooms</h2><div class="list" id="mp-official-list"></div></section>' +
-          '<section class="mp-recent mp-public" id="mp-public-rooms" hidden><h2 class="eyebrow">Public rooms</h2><div class="list" id="mp-public-list"></div></section>') +
-          (recent.length ? '<section class="mp-recent"><h2 class="eyebrow">Recent rooms</h2><div class="list">' + recent.map(function (r) {
+          '<section class="mp-recent mp-mine" id="mp-my-rooms" hidden><h2 class="eyebrow">Your Rooms</h2><div class="list" id="mp-my-list"></div></section>' +
+          '<section class="mp-recent mp-public mp-official" id="mp-official" hidden><h2 class="eyebrow">Official Rooms</h2><div class="list" id="mp-official-list"></div></section>' +
+          (pubWaits() ? '<section class="mp-recent mp-public" id="mp-public-rooms"><h2 class="eyebrow">Public Rooms</h2><div class="list" id="mp-public-list">' + roomsSkel(3) + "</div></section>"
+            : '<section class="mp-recent mp-public" id="mp-public-rooms" hidden><h2 class="eyebrow">Public Rooms</h2><div class="list" id="mp-public-list"></div></section>')) +
+          (recent.length ? '<section class="mp-recent"><h2 class="eyebrow">Recent Rooms</h2><div class="list">' + recent.map(function (r) {
             return '<button type="button" class="list-row clickable mp-recent-row" data-code="' + esc(r.code) + '"><b class="mp-rcode">' + esc(String(r.code).toUpperCase()) + '</b><span class="mp-rwho"><span class="mp-rcount" data-code="' + esc(r.code) + '">' + esc(countText(null)) + "</span>" + (r.host ? " · you hosted" : "") + '</span><span class="mp-rwhen">' + esc(whenLabel(r.at)) + '</span><span class="mp-rjoin">Rejoin ›</span></button>';
           }).join("") + "</div></section>" : "") +
           "</div>" +
@@ -4768,6 +4862,8 @@ function __qbMain(ctx) {
       // the game server's public rooms: the preloaded list at once, then refreshed while this form shows
       var paintPublic = function (d) {
         var sec = body && body.querySelector("#mp-public-rooms");
+        // (15.169) no list to be had (the game server can't be reached): the outlines go
+        if ((!d || !Array.isArray(d.rooms)) && sec && sec.querySelector(".sk-card")) { sec.hidden = true; sec.querySelector("#mp-public-list").innerHTML = ""; }
         if (!d || !Array.isArray(d.rooms) || !sec) return;
         sec.hidden = false;
         // the game server's official rooms (levels, then subjects), listed like the public rooms below
@@ -4831,7 +4927,7 @@ function __qbMain(ctx) {
     function lanOs() { return /Windows/i.test(navigator.userAgent || "") ? "win" : "mac"; }
     var LAN_HELP = {
       mac: { tab: "Mac", html:
-        '<section class="pg-sec"><h3>Make a Wi-Fi network on a Mac</h3><ol>' +
+        '<section class="pg-sec"><h3>Make a Wi-Fi Network on a Mac</h3><ol>' +
           "<li>Open the Apple menu, then <b>System Settings</b> &gt; <b>General</b> &gt; <b>Sharing</b>.</li>" +
           "<li>Click the <b>i</b> button next to <b>Internet Sharing</b>.</li>" +
           "<li>For <b>Share your connection from</b>, pick anything but Wi-Fi. With no internet, pick <b>Thunderbolt Bridge</b>.</li>" +
@@ -4853,14 +4949,14 @@ function __qbMain(ctx) {
             '<div class="lh-row"><span>Password</span><span class="lh-field">\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022</span></div>' +
             '<div class="lh-foot"><span class="lh-btn">Cancel</span><span class="lh-btn lh-blue">OK</span></div></div>' +
         "</div></div><figcaption>Internet Sharing set up to make a Wi-Fi network. The numbers match the steps.</figcaption></figure></section>" +
-        '<section class="pg-sec"><h3>Good to know</h3><ul>' +
+        '<section class="pg-sec"><h3>Good to Know</h3><ul>' +
           "<li>Try it at home before you fly.</li>" +
           "<li>If your Mac asks whether OfflineQuiz can accept incoming connections, click <b>Allow</b>.</li>" +
           "<li>While it shares, this Mac\u2019s Wi-Fi can\u2019t join other networks. Turn Internet Sharing off when you\u2019re done.</li>" +
           "<li>Plane Wi-Fi usually keeps devices from reaching each other, so join your Mac\u2019s network instead.</li>" +
         "</ul></section>" },
       win: { tab: "Windows", html:
-        '<section class="pg-sec"><h3>Make a Wi-Fi network on Windows</h3><ol>' +
+        '<section class="pg-sec"><h3>Make a Wi-Fi Network on Windows</h3><ol>' +
           "<li>Open <b>Settings</b> &gt; <b>Network &amp; internet</b> &gt; <b>Mobile hotspot</b>.</li>" +
           "<li>Set <b>Share over</b> to <b>Wi-Fi</b>.</li>" +
           "<li>Under <b>Properties</b>, click <b>Edit</b>. Name the network, set a password of 8 or more characters and click <b>Save</b>.</li>" +
@@ -4868,13 +4964,13 @@ function __qbMain(ctx) {
           "<li>On each phone or laptop, open its Wi-Fi settings and join the network you named.</li>" +
           "<li>Back in OfflineQuiz, make an offline room. The others scan its code with their camera, or type its address in a browser.</li>" +
         "</ol></section>" +
-        '<section class="pg-sec"><h3>Good to know</h3><ul>' +
-          "<li>Windows usually needs an internet connection to turn its hotspot on. With none, use a phone\u2019s hotspot or a travel router (see Other ways).</li>" +
+        '<section class="pg-sec"><h3>Good to Know</h3><ul>' +
+          "<li>Windows usually needs an internet connection to turn its hotspot on. With none, use a phone\u2019s hotspot or a travel router (see Other Ways).</li>" +
           "<li>If Windows Firewall asks about OfflineQuiz, allow it on private networks.</li>" +
           "<li>Try it at home before you need it.</li>" +
         "</ul></section>" },
-      other: { tab: "Other ways", html:
-        '<section class="pg-sec"><h3>Other ways to share a network</h3><ul>' +
+      other: { tab: "Other Ways", html:
+        '<section class="pg-sec"><h3>Other Ways to Share a Network</h3><ul>' +
           "<li><b>An Android phone\u2019s hotspot.</b> Many Android phones can turn it on in airplane mode. Everyone joins it, the host\u2019s computer too.</li>" +
           "<li><b>A travel router.</b> A pocket-sized Wi-Fi router that runs from a USB port.</li>" +
           "<li><b>Wi-Fi at home or school.</b> It works when devices on it can reach each other. Some school and hotel networks block that.</li>" +
@@ -4888,7 +4984,7 @@ function __qbMain(ctx) {
       el.id = "mp-lan-help"; el.className = "qb-overlay confirm-overlay pg-overlay lh-overlay";
       el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-labelledby", "lh-h");
       el.innerHTML = '<div class="pg-box lh-box" role="document">' +
-        '<header class="pg-head"><span class="lh-ico" aria-hidden="true">' + WIFI_SVG + '</span><div class="pg-title"><h2 id="lh-h">Play offline</h2><small>Set up Wi-Fi with no internet</small></div>' +
+        '<header class="pg-head"><span class="lh-ico" aria-hidden="true">' + WIFI_SVG + '</span><div class="pg-title"><h2 id="lh-h">Play Offline</h2><small>Set up Wi-Fi with no internet</small></div>' +
           '<button type="button" class="btn btn-ghost btn-icon btn-sm pg-x" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></header>' +
         '<div class="pg-scroll">' +
           '<p class="pg-tagline">Everyone joins on the same Wi-Fi. No Wi-Fi around? The host\u2019s computer can make one.</p>' +
@@ -4920,7 +5016,7 @@ function __qbMain(ctx) {
       body.innerHTML =
         '<div class="mp-lobby mp-lan-page"><div class="mp-lobby-main">' +
           '<section class="mp-card mp-join-card mp-lan-card">' +
-            '<div class="mp-lan-head"><span class="mp-lan-ico" aria-hidden="true">' + WIFI_SVG + '</span><span class="eyebrow">Offline room</span><b class="mp-lan-code">' + esc(room.toUpperCase() || "Closed") + "</b>" +
+            '<div class="mp-lan-head"><span class="mp-lan-ico" aria-hidden="true">' + WIFI_SVG + '</span><span class="eyebrow">Offline Room</span><b class="mp-lan-code">' + esc(room.toUpperCase() || "Closed") + "</b>" +
               (LAN_PAGE.host ? '<small>Hosted by ' + esc(LAN_PAGE.host) + "</small>" : "") + "</div>" +
             '<label class="mp-field"><span>Your name</span><input id="mp-name" class="code-input mp-lan-name" value="' + esc(myName) + '" maxlength="24" autocomplete="off" spellcheck="false" enterkeyhint="go"></label>' +
             '<label class="checkbox-row"><input type="checkbox" id="mp-spectate"> Join as spectator</label>' +
@@ -4953,7 +5049,7 @@ function __qbMain(ctx) {
       el.id = "mp-lan-invite"; el.className = "qb-overlay confirm-overlay";
       el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-labelledby", "mp-li-h");
       el.innerHTML = '<div class="confirm-box mp-li-box">' +
-        '<div class="confirm-title" id="mp-li-h">Invite players ' + lanHelpBtn("No Wi-Fi network? Click for how to make one.") + "</div>" +
+        '<div class="confirm-title" id="mp-li-h">Invite Players ' + lanHelpBtn("No Wi-Fi network? Click for how to make one.") + "</div>" +
         (main
           ? '<div class="mp-li-qr">' + qrSvg("http://" + main, 196) + "</div>" +
             '<p class="mp-li-sub">On the same Wi-Fi, scan this or open the address in a browser.</p>' +
@@ -5020,6 +5116,28 @@ function __qbMain(ctx) {
     // ── preloading: the lobby's lists, the shop and a room ticket are fetched a moment after the app
     //    starts (and again once it knows who's signed in), so Multiplayer opens complete ──
     var pre = { pub: null, mine: null, mineFor: "" };
+    // (15.169) The lobby's lists are kept between visits (app.js Keep, by who's signed in): the public and official rooms
+    // (an hour at most), the shop's price and your rooms, so Multiplayer opens complete after a reload too; the game
+    // server's fresh lists replace them a moment later. Where there's no list yet, outlines of its rows stand in.
+    function keepLobby(k, d) { try { if (window.QBKeep && !LAN_PAGE) window.QBKeep.set(k, d); } catch (e) {} }
+    var lobbyKept = false;
+    function keptLobby() {
+      var K = window.QBKeep;
+      if (lobbyKept || !K || LAN_PAGE || !K.owner()) return;
+      lobbyKept = true;
+      try {
+        var a = K.get("mp:rooms"); if (!pre.pub && a && a.d && Array.isArray(a.d.rooms) && Date.now() - a.at < 3600e3) pre.pub = a.d;
+        var b = K.get("mp:shop"); if (!shopInfo && b && b.d) shopInfo = b.d;
+        var m = K.get("mp:mine"), who = acctKey(); if (!pre.mine && who && m && m.d && Array.isArray(m.d.rooms)) { pre.mine = m.d; pre.mineFor = who; }
+      } catch (e) {}
+    }
+    // the public rooms' first list is still to come (and can come: a game server to ask)
+    function pubWaits() { var base = gameServerUrl(); return !pre.pub && !!base && base !== "off" && !(inApp() && !mpOnline()); }
+    function roomsSkel(n) {
+      var bar = function (w) { return '<span class="sk" style="width:' + w + '"></span>'; }, out = "";
+      for (var i = 0; i < n; i++) out += '<div class="list-row mp-recent-row sk-card" aria-hidden="true"><b class="mp-rcode">' + bar((8 + i * 3) + "ch") + '</b><span class="mp-rwho">' + bar("11ch") + '</span><span class="mp-rwhen">' + bar("6ch") + '</span><span class="mp-rjoin"></span></div>';
+      return out;
+    }
     // a room's players (everyone with a seat, here or not) and how many are online now
     function countText(c) {
       if (!c) return "…";
@@ -5064,21 +5182,25 @@ function __qbMain(ctx) {
       var base = gameServerUrl();
       if (!base || base === "off") return Promise.resolve(null);
       return fetch(base.replace(/\/$/, "") + "/lobby/_rooms", { cache: "no-store" }).then(function (r) { return r.ok ? r.json() : null; })
-        .then(function (d) { if (d && Array.isArray(d.rooms)) pre.pub = d; return pre.pub; }).catch(function () { return pre.pub; });
+        .then(function (d) { if (d && Array.isArray(d.rooms)) { pre.pub = d; keepLobby("mp:rooms", d); } return pre.pub; }).catch(function () { return pre.pub; });
     }
     function preShop() {
       var api = hostApi(); if (!api) return Promise.resolve();
       var who = acctKey();
       return Promise.all([
-        Promise.resolve(api.get("/api/shop/info")).then(function (d) { shopInfo = d && !d.error ? d : { on: false }; }).catch(function () {}),
-        who ? Promise.resolve(api.get("/api/shop/rooms")).then(function (d) { if (d && Array.isArray(d.rooms)) { pre.mine = d; pre.mineFor = who; } }).catch(function () {}) : null,
+        Promise.resolve(api.get("/api/shop/info")).then(function (d) { shopInfo = d && !d.error ? d : { on: false }; if (d && !d.error) keepLobby("mp:shop", d); }).catch(function () {}),
+        who ? Promise.resolve(api.get("/api/shop/rooms")).then(function (d) { if (d && Array.isArray(d.rooms)) { pre.mine = d; pre.mineFor = who; keepLobby("mp:mine", d); } }).catch(function () {}) : null,
       ]);
     }
-    function preloadLobby() { prePublic(); preShop(); if (acctOf()) getTicket(); }
-    setTimeout(preloadLobby, 1200);
+    var shopFor;   // (15.169) the account the shop's lists were fetched for (once each, not twice at start)
+    function preloadLobby() { prePublic(); var k = acctKey(); if (shopFor === k) return; shopFor = k; preShop(); if (acctOf()) getTicket(); }
+    // (15.169) the website: once its first screen is done (ctx.host.afterFirstScreen), so the lobby's lists never queue
+    // in front of what's on screen; at once where there's no such thing
+    var firstDone = function () { return ctx.host && ctx.host.afterFirstScreen ? ctx.host.afterFirstScreen() : Promise.resolve(); };
+    firstDone().then(function () { setTimeout(preloadLobby, 1200); });
     // (15.86) and again every half minute while the home screen is up, so the lobby opens on a recent list
     setInterval(function () { if (!document.hidden && document.querySelector("#title-screen.active")) prePublic(); }, 30000);
-    if (ctx.host && ctx.host.whenAccountKnown) ctx.host.whenAccountKnown().then(function () { if (acctOf()) { preShop(); getTicket(); } }).catch(function () {});
+    if (ctx.host && ctx.host.whenAccountKnown) ctx.host.whenAccountKnown().then(firstDone).then(function () { if (acctOf() && shopFor !== acctKey()) { shopFor = acctKey(); preShop(); getTicket(); } }).catch(function () {});
     // "Questions? support@…" — a mail link on the website; plain (selectable) text in the app
     function supportLine() {
       var s = (shopInfo && shopInfo.support) || "support@onlinequiz.net";
@@ -5117,15 +5239,15 @@ function __qbMain(ctx) {
       var free = OWN_PLANS.map(function (r) { return r[0] === false ? '<li class="off">' + cross + "<span>" + (r[2] || r[1]) + "</span></li>" : "<li>" + tick + "<span>" + r[0] + "</span></li>"; }).join("");
       var mine = OWN_PLANS.map(function (r) { return "<li>" + tick + "<span>" + r[1] + "</span></li>"; }).join("");
       return '<section class="mp-shop mp-own" id="mp-shop" hidden>' +
-        '<div class="mp-own-head"><div class="mp-promo-eyebrow">Your own room</div>' +
-          '<h2 class="mp-own-h">A room your team <span>keeps for good</span></h2>' +
+        '<div class="mp-own-head"><div class="mp-promo-eyebrow">Your Own Room</div>' +
+          '<h2 class="mp-own-h">A Room Your Team <span>Keeps for Good</span></h2>' +
           '<p class="mp-own-sub">Yours to keep, with its own name and link.</p></div>' +
         '<div class="mp-own-features">' + OWN_FEATURES.map(function (f) {
           return '<div class="mp-own-feat"><span class="mp-own-ico">' + ownSvg(f[0]) + '</span><div><b>' + f[1] + "</b><p>" + f[2] + "</p></div></div>";
         }).join("") + "</div>" +
         '<div class="mp-plans">' +
-          '<div class="mp-plan"><div class="mp-plan-top"><b class="mp-plan-name">Free room</b><span class="mp-plan-price"><b>Free</b></span></div><ul>' + free + "</ul></div>" +
-          '<div class="mp-plan mp-plan-own"><div class="mp-plan-top"><b class="mp-plan-name">Your own room</b><span class="mp-plan-price"><b id="mp-shop-price">' + priceText() + '</b><small>one time</small></span></div><ul>' + mine + "</ul>" +
+          '<div class="mp-plan"><div class="mp-plan-top"><b class="mp-plan-name">Free Room</b><span class="mp-plan-price"><b>Free</b></span></div><ul>' + free + "</ul></div>" +
+          '<div class="mp-plan mp-plan-own"><div class="mp-plan-top"><b class="mp-plan-name">Your Own Room</b><span class="mp-plan-price"><b id="mp-shop-price">' + priceText() + '</b><small>one time</small></span></div><ul>' + mine + "</ul>" +
             '<button type="button" class="btn btn-primary btn-lg mp-buy-btn" id="mp-buy">Buy a room</button></div>' +
         "</div>" +
       "</section>";
@@ -5159,7 +5281,7 @@ function __qbMain(ctx) {
         return;
       }
       var el = shopDialog(
-        shopHead(sku === "captain" ? "Team Captain Bundle" : "Buy a room", '<b class="shop-price">' + priceText(sku) + '</b> USD, one time') +
+        shopHead(sku === "captain" ? "Team Captain Bundle" : "Buy a Room", '<b class="shop-price">' + priceText(sku) + '</b> USD, one time') +
         // your room as it'll look, with the name you type
         '<div class="shop-preview" aria-hidden="true"><div class="shop-pv-bar"><i></i><i></i><i></i><span>Multiplayer \u00b7 Room</span></div>' +
           '<div class="shop-pv-body"><b class="shop-pv-code" id="shop-pv-code">YOUR-ROOM</b><span class="badge shop-pv-badge">Your room</span></div></div>' +
@@ -5233,7 +5355,7 @@ function __qbMain(ctx) {
           var room = !!o.item;
           box.innerHTML = '<div class="shop-done">' +
             '<span class="shop-done-badge" aria-hidden="true"><svg viewBox="0 0 24 24" width="34" height="34" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></span>' +
-            '<div class="confirm-title">Purchase complete!</div>' +
+            '<div class="confirm-title">Purchase Complete!</div>' +
             '<div class="shop-sub">' + (room ? "<b>" + esc(String(o.item).toUpperCase()) + "</b> is yours at onlinequiz.net/room/" + esc(o.item) + (o.kind === "captain" ? "<br>with the <b>Team Captain Bundle</b>" : "")
               : "<b>" + esc(productName(o.kind)) + "</b> is yours") + "</div>" +
             '<ul class="shop-perks shop-next">' + (room ? "<li>Set a password or add members in the <b>Room</b> tab</li><li>Share the name or link with your team</li>" +
@@ -5246,7 +5368,7 @@ function __qbMain(ctx) {
           return;
         }
         var msg = st === "paid" ? (o.item ? "Payment received. Setting up your room…" : "Payment received. Adding it to your account…") : st === "expired" || st === "failed" || st === "replaced" ? "That payment didn’t go through. Nothing was charged." : "Waiting for your payment" + (!window.QB_WEB ? ". Finish it in your browser." : "…");
-        box.innerHTML = shopHead(st === "expired" || st === "failed" || st === "replaced" ? "No payment" : "Almost there", esc(name ? String(name).toUpperCase() : (o && o.item ? String(o.item).toUpperCase() : o && o.kind ? productName(o.kind) : "")), !!(o && !o.item)) +
+        box.innerHTML = shopHead(st === "expired" || st === "failed" || st === "replaced" ? "No Payment" : "Almost There", esc(name ? String(name).toUpperCase() : (o && o.item ? String(o.item).toUpperCase() : o && o.kind ? productName(o.kind) : "")), !!(o && !o.item)) +
           '<div class="shop-wait"><span class="shop-spin" aria-hidden="true"></span><span>' + esc(msg) + "</span></div>" +
           '<div class="confirm-actions"><button type="button" class="btn btn-ghost" id="shop-close">Close</button></div>' +
           (st === "expired" || st === "failed" || st === "replaced" ? (supportLine() ? '<div class="shop-fine">' + supportLine().slice(4) + "</div>" : "") : "");
@@ -5257,7 +5379,7 @@ function __qbMain(ctx) {
       // or another browser): their room is safe — say how to see it
       var notMine = function () {
         clearInterval(el._poll);
-        box.innerHTML = shopHead("Payment received", "It’s kept with the account you bought it with") +
+        box.innerHTML = shopHead("Payment Received", "It’s kept with the account you bought it with") +
           '<ul class="shop-perks shop-next"><li>Bought in the app? It’s already there</li><li>Or sign in here with that account</li></ul>' +
           '<div class="confirm-actions"><button type="button" class="btn btn-ghost" id="shop-close">Close</button><button type="button" class="btn btn-primary" data-acct="signin">Sign in</button></div>' +
           (supportLine() ? '<div class="shop-fine">' + supportLine().slice(4) + "</div>" : "");
@@ -5392,11 +5514,11 @@ function __qbMain(ctx) {
       };
       var ms = s.revealSpeed != null ? s.revealSpeed : 25, lvl = window.qbSpeedLevel ? window.qbSpeedLevel(ms) : 13;
       var strict = s.strictness != null ? s.strictness : 10, ans = s.answerSeconds || settings.answerSeconds || 10, bw = s.buzzWindow || settings.buzzWindow || 10;
-      return '<div class="filter-section mp-injected"><div class="filter-label">Reading &amp; timers</div>' +
+      return '<div class="filter-section mp-injected"><div class="filter-label">Reading &amp; Timers</div>' +
           slider("mp-dx-speed", "Reading speed", "1 is the slowest and 50 the fastest. Past 50 the whole question shows at once.", 1, 51, lvl, window.qbSpeedLabel ? window.qbSpeedLabel(ms) : String(lvl)) +
           slider("mp-dx-strict", "Strictness", "How close your answer must be. Higher is stricter.", 0, 20, strict, String(strict)) +
         "</div>" +
-        '<div class="filter-section mp-injected"><div class="filter-label">Game rules</div>' +
+        '<div class="filter-section mp-injected"><div class="filter-label">Game Rules</div>' +
           slider("mp-ans", "Answer time", "Seconds to answer after buzzing, and for each bonus part.", 3, 30, ans, ans + "s") +
           slider("mp-bwin", "Buzz window", "Seconds to buzz once the question finishes reading.", 3, 30, bw, bw + "s") +
         "</div>";
@@ -5561,7 +5683,7 @@ function __qbMain(ctx) {
           var meta = [D.title || (FORMAT_LABEL[D.format] || "") + " · " + n];
           if (D.i > 0 && D.i < D.total) meta.push("picks up at question " + (D.i + 1));
           if (missing.length) meta.push("waiting for " + dxNames(missing));
-          wait.innerHTML = '<p class="eyebrow">' + esc(D.team) + ' diagnostic</p>' +
+          wait.innerHTML = '<p class="eyebrow">' + esc(D.team) + ' Diagnostic</p>' +
             '<p class="dx-wait-big"><b class="num">' + here.length + " of " + (D.players || []).length + "</b> here</p>" +
             '<p class="dx-wait-meta">' + esc(meta.join(" · ")) + "</p>" +
             (D.amHost ? "" : '<p class="dx-wait-meta">The host starts the diagnostic.</p>');
@@ -6046,7 +6168,7 @@ function __qbMain(ctx) {
       layout.insertBefore(panel, layout.firstChild);
       borrowedPanel = panel;
       speedRange(publicRoom());
-      var ft = panel.querySelector(".fp-title"); if (ft) ft.textContent = "Room settings";
+      var ft = panel.querySelector(".fp-title"); if (ft) ft.textContent = "Room Settings";
       var fs = panel.querySelector("#btn-drawer-start"); if (fs) fs.textContent = "Done";
       if (inDiag() || officialRoom) {
         // a diagnostic room / an official room: every practice section goes out of sight (put back in
@@ -6209,7 +6331,7 @@ function __qbMain(ctx) {
       borrowedPanel.classList.remove("mp-borrowed");
       try { if (window.syncVoiceRow) setTimeout(window.syncVoiceRow, 0); } catch (e) {}
       borrowedPanel.classList.remove("open");
-      var ft = borrowedPanel.querySelector(".fp-title"); if (ft) ft.textContent = "Practice setup";
+      var ft = borrowedPanel.querySelector(".fp-title"); if (ft) ft.textContent = "Practice Setup";
       var rb = body && body.querySelector("#mp-roomset"); if (rb) rb.setAttribute("aria-expanded", "false");
       if (panelHome) { panelHome.parent.insertBefore(borrowedPanel, panelHome.next); }
       borrowedPanel = null;
@@ -6647,7 +6769,7 @@ function __qbMain(ctx) {
       // no tossup result above it (a diagnostic's bonuses-only round): no dividing line either
       var top = current ? "" : "0"; el.style.borderTop = top; el.style.paddingTop = top; el.style.marginTop = top;
       var mine = bonusView.winner === myId;
-      var html = '<div class="filter-label">BONUS · ' + (mine ? "You" : neonNameHtml(bonusView.name, players[bonusView.winner])) + "</div>" +
+      var html = '<div class="filter-label">Bonus · ' + (mine ? "You" : neonNameHtml(bonusView.name, players[bonusView.winner])) + "</div>" +
         // a diagnostic's bonuses-only round has no tossup above: its leadin reads like a question
         (bonusView.leadin ? '<div class="question-text" style="' + (current ? "font-size:13px;" : "") + 'min-height:0">' + esc(bonusView.leadin) + "</div>" : "");
       for (var k = 0; k < bonusView.parts.length && k <= bonusView.k; k++) {
@@ -6664,7 +6786,7 @@ function __qbMain(ctx) {
         }
         html += "</div>";
       }
-      if (bonusView.done) html += '<div class="result-banner ' + (bonusView.got > 0 ? "correct" : "incorrect") + '" style="margin-top:2px">BONUS: ' + (bonusView.pts || 0) + "/" + (bonusView.max || bonusView.parts.length * 10) + "</div>";
+      if (bonusView.done) html += '<div class="result-banner ' + (bonusView.got > 0 ? "correct" : "incorrect") + '" style="margin-top:2px">Bonus ' + (bonusView.pts || 0) + "/" + (bonusView.max || bonusView.parts.length * 10) + "</div>";
       el.innerHTML = html;
       // the part being played (then the bonus's total) comes on screen for everyone, above the bottom bar: below
       // the tossup's topic tags it started out of sight
@@ -6799,7 +6921,7 @@ function __qbMain(ctx) {
         }));
       }
       var entries = sessionLog.map(function (e) { return mpEntryToHistory(e, e.qid ? _qRowCache[e.qid] : null); });
-      ctx.host.openSessionHistory(entries, { title: "Room history" });
+      ctx.host.openSessionHistory(entries, { title: "Room History" });
     }
 
     function leave() {
@@ -7065,7 +7187,7 @@ function __qbMain(ctx) {
     own: "Only Tossups only can be played on your own.",
     irl: "The team meets in person. One person reads the packet aloud from this page and records every buzz.",
     dist: "Picked at random to match NAQT's high school distribution, with every category at least once. Clean questions come first, and easier levels come up more often.",
-    avg: "Ranked by average points per active member, so big rosters don't win by size. A team or organization ranks once one of its players has played.",
+    avg: "This week and this month rank by average points per active member, so big rosters don't win by size. All time ranks by total points. A team or organization ranks once one of its players has played.",
     cov: "The share of tossups the team got. Strength is 70% or more, middling is 30 to 69%, and a gap is under 30%. An overlap is two or more players each getting 40% of an area.",
     plan: "Gaps come first, then habits that cost points, then overlaps.",
     find: "What stands out in this diagnostic, with the numbers behind it.",
@@ -7131,7 +7253,26 @@ function __qbMain(ctx) {
     }
     return document.scrollingElement || document.documentElement;
   }
-  const loading = (label) => (typeof loadingBarHtml === "function" ? loadingBarHtml(label) : '<div class="db-empty">' + esc(label) + "</div>");
+  // (15.169) Never a "Loading" line: while an answer is on its way a page stands as it will, with outlines (app.js SKEL,
+  // ui.css .sk) only where its names and numbers go
+  const skb = (w, cls) => '<span class="sk' + (cls ? " " + cls : "") + '" style="width:' + w + '"></span>';
+  const skRows = (n) => (typeof SKEL !== "undefined" ? SKEL.rows(n || 6) : "");
+  const skPeople = (n) => '<div class="fr-list lb-board">' + (typeof SKEL !== "undefined" ? SKEL.people(n || 6) : "") + "</div>";
+  const loading = () => skRows(4);
+  const TAB_NAME = { teams: "Teams", members: "Members", leaderboard: "Leaderboard", invites: "Invites", diagnostics: "Diagnostics" };
+  // an organization's page while its answer comes: its head (named, when the list of organizations is here), its tabs,
+  // and outlines of the tab that's open (team cards, people, the leaderboard)
+  // (the invites waiting for you, when they're known, stay on top and work: reqs)
+  function skelOrg(reqs) {
+    const L = S.list, o = L && L.orgs ? (L.orgs.find((x) => x.id === S.orgId) || L.orgs[0]) : null;
+    const head = '<div class="cl-card club-head"><span class="club-tile lg" aria-hidden="true">' + (o ? esc(o.tag || "") : "") + '</span><div class="ch-text"><div class="ch-name"><h2>' + (o ? esc(o.name) : skb("12ch", "sk-t")) + "</h2>" +
+      (o && o.tag ? '<span class="tag-chip">' + esc(o.tag) + "</span>" : "") + '</div><p class="ch-meta">' + skb("11ch") + '</p></div><div class="ch-actions">' + skb("96px", "sk-btn") + "</div></div>";
+    const tabs = '<div class="db-tabs cl-tabs" role="tablist" aria-label="Organization">' + TABS.map((t) => '<button type="button" role="tab" class="db-tab' + (S.tab === t ? " active" : "") + '" aria-selected="' + (S.tab === t) + '" disabled>' + TAB_NAME[t] + "</button>").join("") + "</div>";
+    const tcard = (i) => '<section class="cl-card tcard sk-card" aria-hidden="true"><div class="tcard-head"><h3>' + skb((8 + (i * 3) % 6) + "ch", "sk-t") + '</h3><span class="count">' + skb("7ch") + "</span></div>" + skRows(4) + "</section>";
+    const body = S.tab === "leaderboard" ? '<div class="cl-toolbar">' + skb("220px", "sk-btn") + '<div class="end">' + periodSeg(S.lbPeriod, "data-lb-period") + "</div></div>" + skPeople(6)
+      : S.tab === "teams" ? '<div class="teams-grid">' + tcard(0) + tcard(1) + "</div>" : '<div class="cl-card sk-card" aria-hidden="true">' + skRows(6) + "</div>";
+    return '<div class="cl-page">' + (reqs || "") + '<div class="sk-page" aria-busy="true">' + head + tabs + '<div id="cl-panel">' + body + "</div></div></div>";
+  }
 
   // ═══ CLUBS ═══
   const TABS = ["teams", "members", "leaderboard", "invites", "diagnostics"];
@@ -7181,7 +7322,7 @@ function __qbMain(ctx) {
       if (k && !k.error) { S.orgId = id; S.org = k; }
     }
     if (S.list && (S.org || !S.list.orgs.length)) paintClubs(c);
-    else if (!opts.quiet) c.innerHTML = loading("Loading clubs…");
+    else if (!opts.quiet) c.innerHTML = skelOrg();
     const gen = ++loadGen;
     const d = await getNew("/api/clubs");
     if (gen !== loadGen) return;
@@ -7228,7 +7369,8 @@ function __qbMain(ctx) {
     const L = S.list || { orgs: [], invites: [], requests: 0 };
     const reqs = requestsHtml(L);
     if (!L.orgs.length || !S.org) {
-      c.innerHTML = '<div class="cl-page">' + reqs + (L.orgs.length ? loading("Loading…") : plainPanel("users", "You're not in an organization yet.",
+      if (L.orgs.length) { c.innerHTML = skelOrg(reqs); wireClubs(c); return; }   // (15.169) its organization's answer is on its way
+      c.innerHTML = '<div class="cl-page">' + reqs + (L.orgs.length ? "" : plainPanel("users", "You're not in an organization yet.",
         '<button type="button" class="btn btn-primary" data-cl="join">' + ico("key", 16) + 'Join with a code</button><button type="button" class="btn" data-cl="create">' + ico("plus", 16) + "Create an organization</button>")) + "</div>";
       wireClubs(c);
       return;
@@ -7258,7 +7400,7 @@ function __qbMain(ctx) {
       '<div class="fr-row" data-user="' + esc(r.handle) + '" data-user-name="' + esc(r.name || r.handle) + '" data-user-neon="' + esc(r.neon || "") + '">' + av({ name: r.name || r.handle, neon: r.neon }) + '<span class="fr-name"><b>' + neonHtml(esc(r.name || r.handle), r.neon) + "</b><small>@" + esc(r.handle) + " wants to join " + esc(O().name) + " · " + esc(ago(r.at)) + '</small></span><span class="fr-act"><button type="button" class="btn btn-sm" data-cl="req-no" data-h="' + esc(r.handle) + '">Decline</button><button type="button" class="btn btn-sm btn-primary" data-cl="req-yes" data-h="' + esc(r.handle) + '">Accept</button></span></div>').join("") + reps.map((r) =>
       '<div class="fr-row"><span class="dg-ico" aria-hidden="true">' + ico("doc", 18) + '</span><span class="fr-name"><b>' + esc(r.team) + " diagnostic</b><small>" + esc(r.orgName || "") + " · report ready · " + esc(ago(r.at)) + '</small></span><span class="fr-act"><button type="button" class="btn btn-sm" data-rep-seen="' + esc(r.id) + '">Dismiss</button><button type="button" class="btn btn-sm btn-primary" data-report="' + esc(r.id) + '"' + repAhead(r.id) + '>View report</button></span></div>').join("");
     const n = inv.length + joins.length;
-    return '<section class="cl-req" aria-label="Requests"><h2 class="eyebrow">' + (n ? "Requests" : "New reports") + (n ? '<span class="tab-n num">' + n + "</span>" : "") + '</h2><div class="fr-list">' + rows + "</div></section>";
+    return '<section class="cl-req" aria-label="Requests"><h2 class="eyebrow">' + (n ? "Requests" : "New Reports") + (n ? '<span class="tab-n num">' + n + "</span>" : "") + '</h2><div class="fr-list">' + rows + "</div></section>";
   }
   const seenReports = () => { try { return JSON.parse(ls.get("qb-dx-seen") || "[]") || []; } catch (e) { return []; } };
   const markSeen = (id) => { const s = seenReports().filter((x) => x !== id); s.unshift(id); ls.set("qb-dx-seen", JSON.stringify(s.slice(0, 100))); };
@@ -7337,7 +7479,7 @@ function __qbMain(ctx) {
     let cards = teams().map(teamCard).join("");
     const noTeam = people().filter((p) => !teamsOf(p.mid).length);
     const manageable = teams().filter(canManageTeam);
-    if (noTeam.length) cards += '<section class="cl-card tcard free" aria-label="Not on a team"><div class="tcard-head"><h3>Not on a team</h3><span class="count">' + plural(noTeam.length, "person", "people") + '</span></div><ul class="cl-roster">' + noTeam.map((p) =>
+    if (noTeam.length) cards += '<section class="cl-card tcard free" aria-label="Not on a team"><div class="tcard-head"><h3>Not on a Team</h3><span class="count">' + plural(noTeam.length, "person", "people") + '</span></div><ul class="cl-roster">' + noTeam.map((p) =>
       "<li>" + av(p, "sm") + nameMenu(p, "f-" + p.mid) + (p.na ? '<span class="rchips"><span class="tchip na">No account</span></span>' : "") +
       (manageable.length ? '<select class="mode-input cl-act-sel" data-put="' + esc(p.mid) + '" aria-label="Add ' + esc(p.name) + ' to a team"><option value="">Add to team</option>' + manageable.map((t) => '<option value="' + esc(t.id) + '">' + esc(t.name) + "</option>").join("") + "</select>" : "") + "</li>").join("") + "</ul></section>";
     if (!teams().length && !noTeam.length) cards = '<div class="cl-card"><p class="cl-none">No teams yet.</p></div>';
@@ -7438,7 +7580,7 @@ function __qbMain(ctx) {
     const filt = '<div class="seg cl-seg-scroll" role="group" aria-label="Show">' + [["all", "Everyone"]].concat(teams().map((t) => [t.id, t.name])).map((x) => '<button type="button" data-lb-team="' + esc(x[0]) + '" aria-pressed="' + (S.lbTeam === x[0]) + '">' + esc(x[1]) + "</button>").join("") + "</div>";
     const key = S.orgId + "|" + S.lbTeam + "|" + S.lbPeriod, d = (S.lb && S.lb.key === key ? S.lb.d : null) || (API.peek && API.peek(orgLbUrl(S.lbTeam, S.lbPeriod)));
     return '<div class="cl-toolbar">' + filt + '<div class="end">' + periodSeg(S.lbPeriod, "data-lb-period") + "</div></div>" +
-      '<div id="cl-lb">' + (d ? orgLbRows(d) : loading("Loading the leaderboard…")) + "</div>";
+      '<div id="cl-lb">' + (d ? orgLbRows(d) : skPeople(6)) + "</div>";
   }
   function orgLbRows(d) {
     const rows = (d && d.rows) || [];
@@ -7457,7 +7599,7 @@ function __qbMain(ctx) {
   function invitesHtml() {
     const o = O(), admin = isAdmin(), inv = canInvite();
     const codeOn = o.codeJoin !== false;
-    const codeCard = '<section class="cl-card" aria-label="Invite code"><h2 class="sec-title">Invite code' + info(TIP.code, "About the invite code") + "</h2>" +
+    const codeCard = '<section class="cl-card" aria-label="Invite code"><h2 class="sec-title">Invite Code' + info(TIP.code, "About the invite code") + "</h2>" +
       (codeOn && o.code ? '<div class="code-row"><code class="cl-code" id="cl-code">' + esc(o.code) + '</code><button type="button" class="btn" data-cl="copy-code">' + ico("copy", 16) + "<span>Copy</span></button>" +
         (admin ? '<button type="button" class="btn btn-ghost" data-cl="new-code">' + ico("refresh", 16) + "New code</button>" : "") + "</div>" +
         (admin ? '<label class="checkbox-row"><input type="checkbox" id="cl-approve"' + (o.approve ? " checked" : "") + ">Admins approve code joins" + info(TIP.approve, "About approving joins") + "</label>" : "")
@@ -7465,7 +7607,7 @@ function __qbMain(ctx) {
     if (!inv) return '<div class="inv-grid"><div class="inv-col">' + codeCard + "</div></div>";
     // links anyone can open: the organization, and each team this person may invite onto
     const linkTeams = admin ? teams() : capsInvite() ? myCapTeams() : [];
-    const linkCard = '<section class="cl-card" aria-label="Share a link"><h2 class="sec-title">Share a link' + info("Anyone with a link can see " + (o.name || "the organization") + " without an account, and join with one. No approval needed. A new link turns the old one off.", "About links") + "</h2>" +
+    const linkCard = '<section class="cl-card" aria-label="Share a link"><h2 class="sec-title">Share a Link' + info("Anyone with a link can see " + (o.name || "the organization") + " without an account, and join with one. No approval needed. A new link turns the old one off.", "About links") + "</h2>" +
       '<div class="ln-btns"><button type="button" class="btn" data-cl="club-link">' + ico("link", 15) + "Organization link</button>" +
       linkTeams.map((t) => '<button type="button" class="btn" data-cl="team-link" data-team="' + esc(t.id) + '">' + ico("link", 15) + esc(t.name) + " link</button>").join("") + "</div></section>";
     const teamOpts = '<option value="">No team</option>' + (admin ? teams() : capsInvite() ? myCapTeams() : []).map((t) => '<option value="' + esc(t.id) + '"' + (S.invTeam === t.id ? " selected" : "") + ">" + esc(t.name) + "</option>").join("");
@@ -7476,11 +7618,11 @@ function __qbMain(ctx) {
         admin || r.byMe ? '<button type="button" class="btn btn-sm btn-ghost" data-cl="cancel-invite" data-id="' + esc(r.id) + '">Cancel</button>' : "");
     }).join("") : '<div class="cl-empty">No pending invites</div>';
     return '<div class="inv-grid"><div class="inv-col">' +
-      '<section class="cl-card" aria-label="Invite by username"><h2 class="sec-title">Invite by username' + info(TIP.invite, "About invites") + "</h2>" +
+      '<section class="cl-card" aria-label="Invite by username"><h2 class="sec-title">Invite by Username' + info(TIP.invite, "About invites") + "</h2>" +
       '<form id="cl-inv-form" class="inv-form" novalidate><span class="at-input"><span aria-hidden="true">@</span><input type="text" id="cl-inv-user" class="mode-input" placeholder="username" autocomplete="off" autocapitalize="none" spellcheck="false" aria-label="Username to invite"></span>' +
       '<select class="mode-input" id="cl-inv-team" aria-label="Team">' + teamOpts + '</select><button type="submit" class="btn btn-primary">Invite</button></form>' +
       '<p class="fr-msg" id="cl-inv-msg" role="status"></p></section>' + codeCard + linkCard + '</div><div class="inv-col">' +
-      '<section class="sub-sec" aria-label="Pending invites"><h2 class="eyebrow">Pending invites</h2><div class="fr-list">' + pend + "</div></section></div></div>";
+      '<section class="sub-sec" aria-label="Pending invites"><h2 class="eyebrow">Pending Invites</h2><div class="fr-list">' + pend + "</div></section></div></div>";
   }
 
   // ── Diagnostics: one row each — what it is, where it stands, the one thing to do ──
@@ -7587,7 +7729,7 @@ function __qbMain(ctx) {
   function offerSwitch(r, target, again) {
     if (!r || !r.error || !r.inOrg) return false;
     const cur = r.inOrg;
-    if (cur.owner) { confirmDialog(r.error, () => {}, { title: "You own " + cur.name, yes: "OK", noCancel: true }); return true; }
+    if (cur.owner) { confirmDialog(r.error, () => {}, { title: "You Own " + cur.name, yes: "OK", noCancel: true }); return true; }
     confirmDialog("You can be in one organization at a time, so joining " + (target || r.target || "this one") + " means leaving " + cur.name + ". Your teams and results there stay with " + cur.name + ".",
       () => again(cur.id), { title: "Leave " + cur.name + "?", yes: "Leave and join", danger: true });
     return true;
@@ -7608,7 +7750,7 @@ function __qbMain(ctx) {
       case "join": return joinCreateDialog("join");
       case "create": return joinCreateDialog("create");
       case "run": S.dxFor = { org, team: tid || null }; return goTo("diagnostic");
-      case "new-team": return promptDialog("New team", "", (name) => act(null, "/api/clubs/team/create", { org, name }), { placeholder: (["A team", "B team", "C team", "D team"][teams().length] || "Novice"), yes: "Create team", max: 24 });
+      case "new-team": return promptDialog("New Team", "", (name) => act(null, "/api/clubs/team/create", { org, name }), { placeholder: (["A team", "B team", "C team", "D team"][teams().length] || "Novice"), yes: "Create team", max: 24 });
       case "club-link": return shareDialog({ title: "Share " + o.name, note: "Anyone with this link can see " + o.name + ". Signed in, they can join right away.", req: { kind: "club", org } });
       case "team-link": return shareDialog({ title: "Share " + tm.name, note: "Anyone with this link can see " + tm.name + ". Signed in, they can join " + o.name + " on this team right away.", req: { kind: "team", org, team: tid } });
       case "team-settings": return teamSettingsDialog(tm);
@@ -7616,9 +7758,9 @@ function __qbMain(ctx) {
       case "team-delete": return confirmDialog("Delete " + tm.name + "? Its players stay in " + o.name + ".", () => actGone([t.closest(".tcard")], "/api/clubs/team/delete", { org, team: tid }), { yes: "Delete", danger: true });
       case "roster-off": return act(t, "/api/clubs/team/roster", { org, team: tid, mid, on: false });
       case "toggle-team": return act(null, "/api/clubs/team/roster", { org, team: tid, mid, on: !tm.roster.includes(mid) });
-      case "add-name": return promptDialog("Add a player by name", "", (name) => act(null, "/api/clubs/member/add-name", { org, name, team: tid }), { placeholder: "Their name", yes: "Add", max: 40 });
+      case "add-name": return promptDialog("Add a Player by Name", "", (name) => act(null, "/api/clubs/member/add-name", { org, name, team: tid }), { placeholder: "Their name", yes: "Add", max: 40 });
       case "mem-rename": return promptDialog("Rename " + p.name, p.name, (name) => act(null, "/api/clubs/member/rename", { org, mid, name }), { yes: "Save", max: 40 });
-      case "mem-nick": return promptDialog(p.you ? "Your nickname in " + o.name : "Nickname for " + (p.publicName || p.name), p.nick || "", (nick) => act(null, "/api/clubs/member/nick", { org, mid, nick }),
+      case "mem-nick": return promptDialog(p.you ? "Your Nickname in " + o.name : "Nickname for " + (p.publicName || p.name), p.nick || "", (nick) => act(null, "/api/clubs/member/nick", { org, mid, nick }),
         { yes: "Save", max: 32, placeholder: p.you ? "e.g. your real name" : "e.g. their real name", note: TIP.nick.replace("{org}", o.name) });
       case "mem-nick-off": return act(null, "/api/clubs/member/nick", { org, mid, nick: "" });
       case "replace": return replaceDialog(p);
@@ -7643,7 +7785,7 @@ function __qbMain(ctx) {
   }
   // a name-only player → an account: an invite that carries the player's place
   function replaceDialog(p) {
-    promptDialog("Replace " + p.name + " with a username", "", async (h) => {
+    promptDialog("Replace " + p.name + " with a Username", "", async (h) => {
       h = String(h).trim().replace(/^@/, "").toLowerCase();
       const r = await act(null, "/api/clubs/invite", { org: S.orgId, handle: h, replaces: p.mid });
       if (r) msg("Invite sent to @" + h + ". " + p.name + " is replaced when they accept.");
@@ -7652,13 +7794,13 @@ function __qbMain(ctx) {
     const t = document.querySelector("#prompt-dialog .confirm-title"); if (t) t.insertAdjacentHTML("beforeend", info(TIP.replace, "What replacing does"));
   }
   function confirmTransfer(p) {
-    confirmDialog("Transfer " + O().name + " to " + p.name + " (@" + p.handle + ")? You'll become an admin.", () => act(null, "/api/clubs/transfer", { org: S.orgId, mid: p.mid }, () => msg(p.name + " owns " + O().name + " now.")), { yes: "Transfer", title: "Transfer ownership" });
+    confirmDialog("Transfer " + O().name + " to " + p.name + " (@" + p.handle + ")? You'll become an admin.", () => act(null, "/api/clubs/transfer", { org: S.orgId, mid: p.mid }, () => msg(p.name + " owns " + O().name + " now.")), { yes: "Transfer", title: "Transfer Ownership" });
   }
   // the org menu's Transfer ownership…: pick a member with an account
   function transferDialog() {
     const cands = people().filter((p) => !p.na && !p.you);
     if (!cands.length) { confirmDialog("Only members with an account can own " + O().name + ". Invite someone first.", () => {}, { yes: "OK", noCancel: true }); return; }
-    const el = overlay('<form class="confirm-box cl-modal"><div class="confirm-title">Transfer ownership' + info(TIP.transfer, "What the owner can do") + "</div>" +
+    const el = overlay('<form class="confirm-box cl-modal"><div class="confirm-title">Transfer Ownership' + info(TIP.transfer, "What the owner can do") + "</div>" +
       '<label class="cl-field"><span class="cl-lbl">New owner</span><select class="mode-input" id="cl-tr-who">' + cands.map((p) => '<option value="' + esc(p.mid) + '">' + esc(p.name) + " (@" + esc(p.handle) + ")" + (p.role === "admin" ? " · admin" : "") + "</option>").join("") + "</select></label>" +
       '<div class="confirm-actions"><button type="button" class="btn btn-ghost" data-x>Cancel</button><button type="submit" class="btn btn-primary">Continue</button></div></form>');
     el.querySelector("form").onsubmit = (e) => { e.preventDefault(); const p = P(el.querySelector("#cl-tr-who").value); closeOverlay(el); if (p) confirmTransfer(p); };
@@ -7669,7 +7811,7 @@ function __qbMain(ctx) {
     const o = O(), owner = isOwner();
     const sel = (id, v, opts) => '<select class="mode-input" id="' + id + '">' + opts.map((x) => '<option value="' + x[0] + '"' + (x[0] === v ? " selected" : "") + ">" + esc(x[1]) + "</option>").join("") + "</select>";
     const sw = (id, on, label, tip, dis) => '<label class="checkbox-row"><input type="checkbox" id="' + id + '"' + (on ? " checked" : "") + (dis ? " disabled" : "") + ">" + label + (tip ? info(tip, label) : "") + "</label>";
-    const el = overlay('<form class="confirm-box cl-modal cl-settings" novalidate><div class="cl-modal-head"><div class="confirm-title">Organization settings</div><button type="button" class="btn btn-ghost btn-icon btn-sm" data-x aria-label="Close">' + ico("x", 16) + "</button></div>" +
+    const el = overlay('<form class="confirm-box cl-modal cl-settings" novalidate><div class="cl-modal-head"><div class="confirm-title">Organization Settings</div><button type="button" class="btn btn-ghost btn-icon btn-sm" data-x aria-label="Close">' + ico("x", 16) + "</button></div>" +
       '<div class="cl-set-body">' +
       '<section class="cl-set-sec"><h3 class="eyebrow">Organization' + (owner ? "" : info("Only the owner can rename the organization.", "Who can rename it")) + '</h3><div class="two-in"><label class="cl-field"><span class="cl-lbl">Name</span><input class="mode-input" id="cs-name" maxlength="40" value="' + esc(o.name) + '" autocomplete="off"' + (owner ? "" : " disabled") + '></label><label class="cl-field"><span class="cl-lbl">Tag</span><input class="mode-input" id="cs-tag" maxlength="5" value="' + esc(o.tag) + '" autocomplete="off"' + (owner ? "" : " disabled") + "></label></div></section>" +
       '<section class="cl-set-sec"><h3 class="eyebrow">Leaderboards</h3>' + sw("cs-lb", o.lbShow !== false, "Show on the Teams and Organizations leaderboards", "When off, your teams are left out of the global rankings.") +
@@ -7710,7 +7852,7 @@ function __qbMain(ctx) {
   function teamSettingsDialog(t) {
     const o = O(), roster = t.roster.map(P).filter((p) => p && !p.na);
     const orgOff = o.lbShow === false;
-    const el = overlay('<form class="confirm-box cl-modal cl-settings cl-tset" novalidate><div class="cl-modal-head"><div class="confirm-title">' + esc(t.name) + ' settings</div><button type="button" class="btn btn-ghost btn-icon btn-sm" data-x aria-label="Close">' + ico("x", 16) + "</button></div>" +
+    const el = overlay('<form class="confirm-box cl-modal cl-settings cl-tset" novalidate><div class="cl-modal-head"><div class="confirm-title">' + esc(t.name) + ' Settings</div><button type="button" class="btn btn-ghost btn-icon btn-sm" data-x aria-label="Close">' + ico("x", 16) + "</button></div>" +
       '<div class="cl-set-body">' +
       '<section class="cl-set-sec"><h3 class="eyebrow">Team</h3><label class="cl-field"><span class="cl-lbl">Name</span><input class="mode-input" id="ts-name" maxlength="24" value="' + esc(t.name) + '" autocomplete="off"></label>' +
         '<label class="cl-field"><span class="cl-lbl">Captain' + info("A captain can manage this team's roster and, if the organization allows it, invite people and run its diagnostics.", "What a captain can do") + '</span><select class="mode-input" id="ts-cap"><option value="">No captain</option>' +
@@ -7737,10 +7879,10 @@ function __qbMain(ctx) {
   }
   // the Join or create window: a code, or a new organization (you own it)
   function joinCreateDialog(focus) {
-    const el = overlay('<div class="confirm-box cl-modal cl-jc" role="document"><div class="cl-modal-head"><div class="confirm-title">Join or create an organization</div><button type="button" class="btn btn-ghost btn-icon btn-sm" data-x aria-label="Close">' + ico("x", 16) + "</button></div>" +
-      '<form class="cl-mform" id="cl-join-form" novalidate><h3 class="eyebrow">Join with a code' + info("Ask your coach or captain for the code, like LHS-7Q2K." + (S.list && S.list.orgs && S.list.orgs.length ? " You can be in one organization at a time, so joining another means leaving " + S.list.orgs[0].name + "." : ""), "About codes") + '</h3><div class="cl-field-row"><input type="text" id="cl-join-code" class="mode-input" placeholder="ABC-1234" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Invite code"><button type="submit" class="btn btn-primary">Join</button></div><p class="fr-msg" id="cl-join-msg" role="status"></p></form>' +
+    const el = overlay('<div class="confirm-box cl-modal cl-jc" role="document"><div class="cl-modal-head"><div class="confirm-title">Join or Create an Organization</div><button type="button" class="btn btn-ghost btn-icon btn-sm" data-x aria-label="Close">' + ico("x", 16) + "</button></div>" +
+      '<form class="cl-mform" id="cl-join-form" novalidate><h3 class="eyebrow">Join with a Code' + info("Ask your coach or captain for the code, like LHS-7Q2K." + (S.list && S.list.orgs && S.list.orgs.length ? " You can be in one organization at a time, so joining another means leaving " + S.list.orgs[0].name + "." : ""), "About codes") + '</h3><div class="cl-field-row"><input type="text" id="cl-join-code" class="mode-input" placeholder="ABC-1234" autocomplete="off" autocapitalize="characters" spellcheck="false" aria-label="Invite code"><button type="submit" class="btn btn-primary">Join</button></div><p class="fr-msg" id="cl-join-msg" role="status"></p></form>' +
       '<div class="cl-or">or</div>' +
-      '<form class="cl-mform" id="cl-create-form" novalidate><h3 class="eyebrow">Create an organization' + info("You'll be the owner. Add teams next, then invite people.", "About creating an organization") + "</h3>" +
+      '<form class="cl-mform" id="cl-create-form" novalidate><h3 class="eyebrow">Create an Organization' + info("You'll be the owner. Add teams next, then invite people.", "About creating an organization") + "</h3>" +
       '<div class="two-in"><label class="cl-field"><span class="cl-lbl">School or club name</span><input type="text" id="cl-new-name" class="mode-input" placeholder="Harbor View High School" maxlength="40" autocomplete="off"></label><label class="cl-field"><span class="cl-lbl">Tag</span><input type="text" id="cl-new-tag" class="mode-input" placeholder="HVHS" maxlength="5" autocomplete="off" autocapitalize="characters"></label></div>' +
       '<button type="submit" class="btn btn-primary cl-self-start">Create organization</button><p class="fr-msg" id="cl-create-msg" role="status"></p></form></div>');
     const say = (id, t, err) => { const m = el.querySelector(id); m.textContent = t; m.classList.toggle("err", !!err); };
@@ -7843,7 +7985,7 @@ function __qbMain(ctx) {
     const L = S.link;
     if (!L || !L.token) { c.innerHTML = plainPanel("link", "No link is open."); return; }
     if (!L.d) {
-      c.innerHTML = loading("Opening the link…");
+      c.innerHTML = '<div class="cl-page ln-page sk-page" aria-busy="true"><section class="cl-card ln-card"><div class="sk-row" style="border:0">' + skb("56px", "sk-av sk-av-lg") + '<div class="sk-col">' + skb("16ch", "sk-t") + skb("26ch") + "</div></div>" + skRows(3) + '<div class="ln-foot">' + skb("140px", "sk-btn") + "</div></section></div>";
       if (typeof Account !== "undefined" && !Account.known && typeof accountFresh === "function") { try { await accountFresh(); } catch (e) {} }
       const d = await get("/api/links/view?t=" + encodeURIComponent(L.token));
       if (S.link !== L) return;
@@ -7851,10 +7993,10 @@ function __qbMain(ctx) {
     }
     paintLink(c);
   }
-  const LINK_TITLE = { friend: "Friend link", club: "Organization", team: "Team", diag: "Diagnostic report" };
+  const LINK_TITLE = { friend: "Friend Link", club: "Organization", team: "Team", diag: "Diagnostic Report" };
   function paintLink(c) {
     const L = S.link, d = L.d, home = '<button type="button" class="btn btn-primary" data-go="home">Go to OnlineQuiz</button>';
-    const title = document.querySelector("#link-screen .top-bar-title"); if (title) title.textContent = (d && LINK_TITLE[d.kind]) || "Shared link";
+    const title = document.querySelector("#link-screen .top-bar-title"); if (title) title.textContent = (d && LINK_TITLE[d.kind]) || "Shared Link";
     try { if (typeof updateTopbar === "function") updateTopbar(); if (typeof webTitleSync === "function") webTitleSync(); } catch (e) {}
     if (!d || d.error) { c.innerHTML = plainPanel("link", (d && d.error) || OFFLINE, home); return; }
     if (d.kind !== "diag" && (!d.signedIn || !d.hasHandle)) rememberLink(L.token);
@@ -7912,7 +8054,7 @@ function __qbMain(ctx) {
       // in another organization: ask first (the button already says so), then leave it and join
       if (d.kind !== "friend" && d.inOrg && !d.member) {
         confirmDialog("You can be in one organization at a time. Your teams and results in " + d.inOrg.name + " stay with it.", () => go(d.inOrg.id),
-          { title: "Leave " + d.inOrg.name + " and join " + ((d.org && d.org.name) || "this one") + "?", yes: "Leave and join", danger: true });
+          { title: "Leave " + d.inOrg.name + " and Join " + ((d.org && d.org.name) || "This One") + "?", yes: "Leave and join", danger: true });
         return;
       }
       go(null);
@@ -7983,7 +8125,15 @@ function __qbMain(ctx) {
     if (await gate(c, "target", "Team diagnostics")) return;
     if (S.dxFor && S.dxFor.org && S.dxFor.org !== S.orgId) S.orgId = S.dxFor.org;
     if (!S.org || S.org.org.id !== S.orgId) {
-      c.innerHTML = loading("Loading…");
+      // (15.169) what's kept (one-click-ahead, an earlier visit) at once; else the setup's outline while it comes
+      const peek = (u) => (API.peek ? API.peek(u) : null);
+      if (!S.list) { const k = peek("/api/clubs"); if (k && Array.isArray(k.orgs)) S.list = k; }
+      if (!S.orgId && S.list && S.list.orgs.length) S.orgId = S.list.orgs[0].id;
+      const ko = S.orgId ? peek("/api/clubs/org?id=" + encodeURIComponent(S.orgId)) : null;
+      if (ko && !ko.error) S.org = ko;
+    }
+    if (!S.org || S.org.org.id !== S.orgId) {
+      c.innerHTML = '<div class="cl-page dx-page sk-page" aria-busy="true"><div class="cl-card">' + skb("18ch", "sk-t") + skRows(5) + '</div><div class="cl-card">' + skRows(4) + "</div></div>";
       if (!S.list) { const d = await get("/api/clubs"); if (d && !d.error) S.list = d; }
       if (!S.orgId && S.list && S.list.orgs.length) S.orgId = S.list.orgs[0].id;
       const o = S.orgId ? await get("/api/clubs/org?id=" + encodeURIComponent(S.orgId)) : null;
@@ -8065,11 +8215,11 @@ function __qbMain(ctx) {
   const pkName = (p) => String(p.packet_name || "").trim() || "Packet " + p.packet_number;
   function packetsHtml() {
     const d = S.dx, sets = S.dxSets;
-    const setSel = !sets ? loading("") : '<select class="mode-input dx-pk-set" id="dx-pk-set" aria-label="Set"><option value="">Pick a set</option>' +
+    const setSel = !sets ? skb("260px", "sk-btn sk-input") : '<select class="mode-input dx-pk-set" id="dx-pk-set" aria-label="Set"><option value="">Pick a set</option>' +
       sets.map((x) => '<option value="' + esc(x.name) + '"' + (x.name === d.pkSet ? " selected" : "") + ">" + esc(x.name) + "</option>").join("") + "</select>";
     const list = !d.pkSet ? [] : S.dxPk && S.dxPk.set === d.pkSet ? S.dxPk.list : null;
     const at = (n) => d.packets.findIndex((p) => p.set === d.pkSet && p.n === n);
-    const chips = !d.pkSet ? "" : !list ? loading("") : !list.length ? '<p class="cl-none">No packets in this set.</p>'
+    const chips = !d.pkSet ? "" : !list ? '<div class="pchips dx-pk-list">' + [9, 11, 9, 12, 10, 9].map((w) => skb(w + "ch", "sk-chip")).join("") + "</div>" : !list.length ? '<p class="cl-none">No packets in this set.</p>'
       : '<div class="pchips dx-pk-list">' + list.map((p) => { const i = at(p.packet_number);
         return '<label class="pchip dx-pk" title="' + esc(pkName(p)) + '"><input type="checkbox" data-pk="' + p.packet_number + '"' + (i >= 0 ? " checked" : "") + ">" +
           (i >= 0 ? '<span class="dx-pk-n num">' + (i + 1) + "</span>" : "") + '<span class="pc-name">' + esc(pkName(p)) + "</span></label>"; }).join("") + "</div>";
@@ -8210,7 +8360,8 @@ function __qbMain(ctx) {
     const I = S.irl;
     if (!I || !I.id) { c.innerHTML = plainPanel("doc", "No packet is open.", '<button type="button" class="btn btn-primary" data-go="clubs">Go to Clubs</button>'); return; }
     if (!I.packet) {
-      c.innerHTML = loading("Loading the packet…");
+      c.innerHTML = '<div class="cl-page irl-page sk-page" aria-busy="true"><div class="cl-card">' + skb("22ch", "sk-t") + '<div class="sk-row" style="border:0">' + skb("30%") + '<span class="spacer"></span>' + skb("96px", "sk-btn") + "</div></div>" +
+        '<div class="cl-card">' + (typeof SKEL !== "undefined" ? SKEL.question() + SKEL.question() : "") + "</div></div>";
       const [pk, dg] = await Promise.all([get("/api/diag/packet?id=" + encodeURIComponent(I.id)), get("/api/diag?id=" + encodeURIComponent(I.id))]);
       if (S.irl !== I) return;
       if (!pk || pk.error) { c.innerHTML = plainPanel("doc", (pk && pk.error) || OFFLINE, '<button type="button" class="btn btn-primary" data-go="clubs">Go to Clubs</button>'); return; }
@@ -8457,7 +8608,7 @@ function __qbMain(ctx) {
           const r = await post("/api/diag/finish", { id: I.id, state: I.state });
           if (!r || r.error) { failBubble(document.querySelector("#irl-container .irl-finish"), (r && r.error) || OFFLINE); return; }
           S.irl = null; openReport(I.id);
-        }, { yes: "Finish", title: "Release the report" });
+        }, { yes: "Finish", title: "Release the Report" });
       }
     };
     c.onchange = (e) => { const t = e.target; if (t.name === "bz-player" && S.irl && S.irl.edit) { S.irl.edit.p = t.value; const m = document.getElementById("bz-msg"); if (m) m.textContent = ""; updateEditor(); } };
@@ -8503,8 +8654,25 @@ function __qbMain(ctx) {
     const R = S.rep;
     if (!R || !R.id) { c.innerHTML = plainPanel("chart", "No report is open.", '<button type="button" class="btn btn-primary" data-go="clubs">Go to Clubs</button>'); return; }
     if (!R.d) {
-      c.innerHTML = loading("Loading the report…");
-      const [d, dg] = await Promise.all([get("/api/diag/report?id=" + encodeURIComponent(R.id)), get("/api/diag?id=" + encodeURIComponent(R.id))]);
+      // (15.169) a report kept (one-click-ahead fetches it from its row, an earlier visit kept it) opens at once; the
+      // server's comes behind it and the page is drawn again only if it differs
+      const ru = "/api/diag/report?id=" + encodeURIComponent(R.id), du = "/api/diag?id=" + encodeURIComponent(R.id);
+      const kr = API.peek ? API.peek(ru) : null, kd = API.peek ? API.peek(du) : null;
+      if (kr && !kr.error && !kr.locked && (kr.report || kr.sheet || kr.summary)) {
+        R.d = kr.report || kr; R.canManage = !!(kd && kd.diag && kd.diag.canManage);
+        paintReport(c);
+        Promise.all([getNew(ru), getNew(du)]).then(([d, dg]) => {
+          if (S.rep !== R || !d || d.error || d.locked) return;
+          const was = JSON.stringify([R.d, R.canManage]);
+          R.d = d.report || d; R.canManage = !!(dg && dg.diag && dg.diag.canManage);
+          if (was !== JSON.stringify([R.d, R.canManage]) && screenOn("report-screen")) paintReport(c);
+        });
+        return;
+      }
+      c.innerHTML = '<div class="cl-page rp-page sk-page" aria-busy="true"><div class="rp-head"><div><p class="eyebrow">' + skb("16ch") + "</p><h1>" + skb("14ch", "sk-t") + '</h1><p class="rp-meta">' + skb("34ch") + "</p></div></div>" +
+        '<section class="rp-sec"><div class="rp-sec-head"><h2>Summary</h2></div><div class="sk-grid">' + Array.from({ length: 6 }, () => '<span class="sk sk-tile"></span>').join("") + "</div></section>" +
+        '<section class="rp-sec"><div class="cl-card">' + skRows(6) + "</div></section></div>";
+      const [d, dg] = await Promise.all([get(ru), get(du)]);
       if (S.rep !== R) return;
       R.canManage = !!(dg && dg.diag && dg.diag.canManage);
       if (!d || d.error) { c.innerHTML = plainPanel("chart", (d && d.error) || OFFLINE, '<button type="button" class="btn btn-primary" data-go="clubs">Go to Clubs</button>'); return; }
@@ -8524,7 +8692,7 @@ function __qbMain(ctx) {
   function findingsHtml(d) {
     const f = d.findings || [];
     if (!f.length) return "";
-    return '<div class="cl-card rp-find"><h3 class="eyebrow">Key findings' + info(TIP.find, "How findings are picked") + '</h3><ul class="fd-list">' +
+    return '<div class="cl-card rp-find"><h3 class="eyebrow">Key Findings' + info(TIP.find, "How findings are picked") + '</h3><ul class="fd-list">' +
       f.map((x, i) => '<li class="fd ' + esc(x.tone) + '"><span class="fd-ico" aria-hidden="true">' + ico(FIND_ICON[x.tone] || "target", 14) + '</span><div class="fd-body"><b>' + esc(x.title) + "</b><p>" + esc(x.body) + "</p></div>" +
         (x.cat && x.tone !== "good" ? '<button type="button" class="btn btn-sm fd-go" data-fpractice="' + i + '">' + ico("play", 13) + "Practice</button>" : "") + "</li>").join("") + "</ul></div>";
   }
@@ -8559,9 +8727,9 @@ function __qbMain(ctx) {
     const card = (title, all) => { const rows = (all || []).filter((r) => r.n >= 2); return rows.length >= 2 ? '<div class="cl-card"><h3 class="eyebrow">' + title + "</h3>" + rows.map((r) => brow(esc(r.label), r.pct, r.got + "/" + r.n)).join("") + "</div>" : ""; };
     // topic tags on (15.29, topics.js): how common the answers were, and the topics of what was missed
     const topicsOn = !!(window.QBTopics && window.QBTopics.enabled());
-    const study = topicsOn && (d.study || []).length >= 2 ? '<div class="cl-card rp-study"><h3 class="eyebrow">Topics to study</h3><div class="topics"><div class="trow-v">' +
+    const study = topicsOn && (d.study || []).length >= 2 ? '<div class="cl-card rp-study"><h3 class="eyebrow">Topics to Study</h3><div class="topics"><div class="trow-v">' +
       d.study.map((t) => '<button type="button" class="tchip" data-topic="' + esc(t.id) + '" data-name="' + esc(t.name) + '" data-kind="">' + esc(t.name) + (t.n > 1 ? ' <span class="tchip-n num">×' + t.n + "</span>" : "") + "</button>").join("") + "</div></div></div>" : "";
-    const cards = [card("By era", dm.era), card("By region", dm.region), card("By kind of answer", dm.type), card("By theme", dm.theme), topicsOn ? card("By canon", dm.canon) : "", study].filter(Boolean);
+    const cards = [card("By Era", dm.era), card("By Region", dm.region), card("By Kind of Answer", dm.type), card("By Theme", dm.theme), topicsOn ? card("By Canon", dm.canon) : "", study].filter(Boolean);
     return cards.length ? '<div class="rp-dims">' + cards.join("") + "</div>" : "";
   }
   // ── the scoresheet (v3): every number the answered questions give ──
@@ -8585,24 +8753,24 @@ function __qbMain(ctx) {
       const rows = cov.map((c) => ['<span class="dot-c" style="--c:' + catColor(c.cat) + '"></span>' + esc(c.cat), c.n, c.team, dash(c.powers), dash(c.negs), pctOf(c.team, c.n), dash(c.depth, (v) => v + "%")]
         .concat(hasBo ? [dash(c.bonuses), dash(c.ppb, (v) => v.toFixed(1))] : []));
       const foot = ["All", s.tuRead, s.got, s.powers, s.negs, pctOf(s.got, s.tuRead), dash(s.depth, (v) => v + "%")].concat(hasBo ? [s.bonuses || 0, dash(s.ppb, (v) => v.toFixed(1))] : []);
-      out += rpCard("By category", rpTable(head, rows, foot), TIP.sheet);
+      out += rpCard("By Category", rpTable(head, rows, foot), TIP.sheet);
     } else if (bc.length) {
-      out += rpCard("By category", rpTable(["Category", "Bonuses", "Points", "PPB"], bc.map((b) => ['<span class="dot-c" style="--c:' + catColor(b.cat) + '"></span>' + esc(b.cat), b.heard, b.pts, dash(b.ppb, (v) => v.toFixed(1))]),
+      out += rpCard("By Category", rpTable(["Category", "Bonuses", "Points", "PPB"], bc.map((b) => ['<span class="dot-c" style="--c:' + catColor(b.cat) + '"></span>' + esc(b.cat), b.heard, b.pts, dash(b.ppb, (v) => v.toFixed(1))]),
         ["All", s.bonuses || 0, s.boPoints ?? "—", dash(s.ppb, (v) => v.toFixed(1))]));
     }
     const lv = (d.levels || []).filter((l) => l.d >= 1 && l.d <= 10);   // (15.134) an older report's unrated row left out
     if (lv.length) {
       const head = ["Difficulty"].concat(hasTu ? ["Heard", "Got", "Powers", "Negs", "Conversion"] : []).concat(hasBo ? ["Bonuses", "PPB", "Parts"] : []);
-      out += rpCard("By difficulty", rpTable(head, lv.map((l) => [esc(String(l.d)) + ' <small class="cl-dim">' + esc(DIFF_NAMES[l.d] || "") + "</small>"]
+      out += rpCard("By Difficulty", rpTable(head, lv.map((l) => [esc(String(l.d)) + ' <small class="cl-dim">' + esc(DIFF_NAMES[l.d] || "") + "</small>"]
         .concat(hasTu ? [l.tu, l.tuGot, l.powers, l.negs, pctOf(l.tuGot, l.tu)] : []).concat(hasBo ? [l.bonuses, dash(l.ppb, (v) => v.toFixed(1)), pctOf(l.bpGot, l.bp)] : []))), TIP.levels);
     }
     const side = [];
     if (hasBo && s.boDist && (s.bonuses || 0)) {
       const n = Object.values(s.boDist).reduce((a, b) => a + b, 0) || 1;
-      side.push(rpCard("Bonus totals", [30, 20, 10, 0].map((k) => brow(k + " points", pct(s.boDist[k] || 0, n), (s.boDist[k] || 0) + "/" + n, "acc")).join("") +
+      side.push(rpCard("Bonus Totals", [30, 20, 10, 0].map((k) => brow(k + " points", pct(s.boDist[k] || 0, n), (s.boDist[k] || 0) + "/" + n, "acc")).join("") +
         '<p class="pc-line"><b>' + dash(s.ppb, (v) => v.toFixed(1)) + "</b> points per bonus · " + dash(s.partsPct, (v) => v + "%") + " of parts</p>"));
     }
-    if ((d.halves || []).length) side.push(rpCard("The packet's two halves", d.halves.map((h) => brow(esc(h.label), h.pct, h.got + "/" + h.n)).join(""), TIP.halves));
+    if ((d.halves || []).length) side.push(rpCard("The Packet's Two Halves", d.halves.map((h) => brow(esc(h.label), h.pct, h.got + "/" + h.n)).join(""), TIP.halves));
     if (side.length) out += '<div class="split2">' + side.join("") + "</div>";
     return out;
   }
@@ -8623,7 +8791,7 @@ function __qbMain(ctx) {
   function buzzesHtml(d) {
     const z = d.buzzes; if (!z || !z.n) return "";
     const st = (v, l) => '<span class="fr-stat"><b class="num">' + v + "</b><small>" + l + "</small></span>";
-    return rpCard("Where the buzzes land", histSvg(z.hist) + '<p class="rp-legend"><span class="lg-ok"></span>Right <span class="lg-neg"></span>Neg · by how far into the question</p>' +
+    return rpCard("Where the Buzzes Land", histSvg(z.hist) + '<p class="rp-legend"><span class="lg-ok"></span>Right <span class="lg-neg"></span>Neg · by how far into the question</p>' +
       '<div class="rp-stats">' + st(z.n, z.n === 1 ? "buzz" : "buzzes") + st(z.firstThird, "right in the first third") + st(z.power, "before the power mark") + st(z.late, "right in the last tenth") +
       st(dash(z.negDepth, (v) => v + "%"), "average neg depth") + st(z.neverBuzzed, "nobody buzzed") + (z.opp ? st(z.opp, "the other team got") : "") + "</div>", TIP.buzzes);
   }
@@ -8658,7 +8826,7 @@ function __qbMain(ctx) {
     const row = btn.closest(".qv-row"), box = row && row.querySelector(".qv-text"); if (!box) return;
     const open = box.hidden; box.hidden = !open; btn.setAttribute("aria-expanded", String(open));
     if (!open || box.dataset.done) return;
-    box.innerHTML = '<p class="cl-dim">Loading…</p>';
+    box.innerHTML = typeof SKEL !== "undefined" ? SKEL.question() : "";   // (15.169) its outline while it comes
     const [kind, qid] = btn.dataset.qx.split(":");
     const r = await get("/api/" + (kind === "tu" ? "tossups" : "bonuses") + "/" + encodeURIComponent(qid));
     const q = r && (r.tossup || r.bonus);
@@ -8708,22 +8876,22 @@ function __qbMain(ctx) {
     const yrs = y.min != null && y.max != null ? "from " + (y.min === y.max ? y.min : y.min + "–" + y.max) + " sets" : y.min != null ? "from sets since " + y.min : y.max != null ? "from sets up to " + y.max : "";
     const topics = topicsHtml(d, who), dims = dimsHtml(d), sheet = scoresheetHtml(d), bz = hasTu ? buzzesHtml(d) : "", qs = questionsHtml(d, who);
     const jump = [["rp-summary", "Summary"], sheet ? ["rp-sheet", "Scoresheet"] : null, bz ? ["rp-buzzes", "Buzzes"] : null, hasTu ? ["rp-coverage", "Coverage"] : ["rp-coverage", "Categories"], topics ? ["rp-topics", "Topics"] : null, dims ? ["rp-dims", "Breakdown"] : null,
-      qs ? ["rp-questions", "Questions"] : null, ["rp-plan", "Practice"], R.shared && !(d.cards || []).length ? null : ["rp-players", seeAll || R.shared ? "Players" : "Your card"]].filter(Boolean);
-    let html = '<div class="cl-page rp-page"><div class="rp-head"><div><p class="eyebrow">' + esc([d.org && d.org.name, d.team].filter(Boolean).join(" · ")) + "</p><h1>" + esc(date) + " diagnostic" + info("Released to every player at once" + (d.date ? ", " + whenText(d.date) : "") + ". Questions drawn by NAQT's distribution" + (yrs ? ", " + yrs : "") + ".", "About this diagnostic") + '</h1><p class="rp-meta">' + esc(meta) + "</p></div>" +
+      qs ? ["rp-questions", "Questions"] : null, ["rp-plan", "Practice"], R.shared && !(d.cards || []).length ? null : ["rp-players", seeAll || R.shared ? "Players" : "Your Card"]].filter(Boolean);
+    let html = '<div class="cl-page rp-page"><div class="rp-head"><div><p class="eyebrow">' + esc([d.org && d.org.name, d.team].filter(Boolean).join(" · ")) + "</p><h1>" + esc(date) + " Diagnostic" + info("Released to every player at once" + (d.date ? ", " + whenText(d.date) : "") + ". Questions drawn by NAQT's distribution" + (yrs ? ", " + yrs : "") + ".", "About this diagnostic") + '</h1><p class="rp-meta">' + esc(meta) + "</p></div>" +
       '<div class="ph-right">' + (R.shared ? '<span class="rp-shared">' + ico("link", 15) + "Shared report</span>"
         : '<button type="button" class="btn" data-go-clubs="diagnostics">' + ico("doc", 16) + "All reports</button>" +
           (R.canManage ? '<button type="button" class="btn" data-rp-share>' + ico("link", 16) + "Share</button>" : "") +
           (R.canManage ? '<button type="button" class="btn btn-ghost" data-rp-delete>' + ico("trash", 16) + "Delete report</button>" : "")) + "</div></div>" +
       '<nav class="rp-jump" aria-label="Report sections">' + jump.map((j) => '<button type="button" class="db-tab" data-jump="' + j[0] + '">' + j[1] + "</button>").join("") + "</nav>";
     // summary
-    const trend = (d.trend || []).length >= 2 ? '<div class="cl-trend"><span class="eyebrow">' + esc(d.team) + " conversion</span>" + trendSvg(d.trend) + "</div>" : "";
+    const trend = (d.trend || []).length >= 2 ? '<div class="cl-trend"><span class="eyebrow">' + esc(d.team) + " Conversion</span>" + trendSvg(d.trend) + "</div>" : "";
     html += '<section class="rp-sec" id="rp-summary" aria-label="Summary"><div class="rp-sec-head"><h2>Summary</h2>' + (prev ? info("Compared with " + esc(d.team) + "'s " + (prev.date ? dayText(prev.date) : "previous") + " diagnostic, same format and difficulty.", "What the changes compare with") : "") + "</div>" +
       '<div class="cl-tiles" style="--n:' + tiles.length + '">' + tiles.map((t) => '<div class="cl-tile"><span class="eyebrow">' + t[0] + '</span><span class="v">' + esc(t[1]) + '</span><span class="s">' + esc(t[2]) + "</span>" + (t[3] ? '<span class="dl">' + t[3] + "</span>" : "") + "</div>").join("") + "</div>" +
       (d.verdict || trend ? '<div class="cl-card verdict' + (trend ? "" : " solo") + '"><p>' + esc(d.verdict || "") + "</p>" + trend + "</div>" : "") + findingsHtml(d);
     const got = (d.got || []).filter((g) => g.n > 0), maxGot = Math.max(1, ...got.map((g) => g.n));
-    const partsCard = hasBo && (s.parts || []).length ? '<div class="cl-card"><h3 class="eyebrow">Bonus parts' + info(TIP.bonus, "About bonus parts") + "</h3>" + s.parts.map((b) => brow(esc(b.label), pct(b.got, b.n), b.got + "/" + b.n)).join("") +
+    const partsCard = hasBo && (s.parts || []).length ? '<div class="cl-card"><h3 class="eyebrow">Bonus Parts' + info(TIP.bonus, "About bonus parts") + "</h3>" + s.parts.map((b) => brow(esc(b.label), pct(b.got, b.n), b.got + "/" + b.n)).join("") +
       '<p class="pc-line rp-ppb"><b>' + (s.ppb == null ? "—" : s.ppb.toFixed(1)) + "</b> points per bonus on " + plural(s.bonuses || 0, "bonus", "bonuses") + (prev && prev.ppb != null ? " · " + (prev.date ? dayText(prev.date) : "before") + ": " + prev.ppb.toFixed(1) : "") + "</p></div>" : "";
-    const gotCard = hasTu ? '<div class="cl-card"><h3 class="eyebrow">Who got the tossups' + info(d.place === "own" ? "Tossups each player got. Bars are relative to the top scorer." : TIP.got, "About this chart") + "</h3>" +
+    const gotCard = hasTu ? '<div class="cl-card"><h3 class="eyebrow">Who Got the Tossups' + info(d.place === "own" ? "Tossups each player got. Bars are relative to the top scorer." : TIP.got, "About this chart") + "</h3>" +
       (got.length ? got.map((g) => '<div class="brow"><span class="l">' + nmFirst(who(g.mid)) + "</span>" + bar(pct(g.n, maxGot), "acc") + '<span class="p">' + g.n + '</span><span class="f">' + pct(g.n, s.got || 1) + "%</span></div>").join("") : '<p class="cl-none">Nobody got a tossup.</p>') + "</div>" : "";
     if (partsCard || gotCard) html += '<div class="split2">' + (partsCard || "") + (gotCard || "") + "</div>";
     html += "</section>";
@@ -8739,7 +8907,7 @@ function __qbMain(ctx) {
     if (qs) html += '<section class="rp-sec" id="rp-questions" aria-label="Questions"><div class="rp-sec-head"><h2>Questions</h2>' + info(TIP.qs, "What Questions shows") + "</div>" + qs + "</section>";
     // what to practice
     const plan = d.plan || [];
-    html += '<section class="rp-sec" id="rp-plan" aria-label="What to practice"><div class="rp-sec-head"><h2>What to practice</h2>' + info(TIP.plan, "How the plan is ordered") + "</div>" +
+    html += '<section class="rp-sec" id="rp-plan" aria-label="What to practice"><div class="rp-sec-head"><h2>What to Practice</h2>' + info(TIP.plan, "How the plan is ordered") + "</div>" +
       (plan.length ? '<ol class="cl-plan">' + plan.map((p, i) => '<li class="plan-item"><span class="prio ' + p.lvl + '">' + (p.lvl === "high" ? "High" : p.lvl === "med" ? "Medium" : "Low") + '</span><div class="pi-body"><h3>' + esc(p.title) + (KIND_CHIP[p.kind] || "") + "</h3><p>" + esc(p.body) + '</p><p class="pi-assign">' + (p.mid ? nm(who(p.mid)) + " · " : "") + esc((p.sub ? p.cat + " › " + p.sub : p.cat) + " · difficulty " + diffText(d.diff)) + "</p></div>" +
         '<div class="pi-foot"><button type="button" class="btn btn-sm btn-primary" data-practice="' + i + '">' + ico("play", 14) + "Practice this</button></div></li>").join("") + "</ol>"
         : '<div class="fr-list"><div class="cl-empty">Nothing stands out. Run another diagnostic at a harder difficulty.</div></div>') + "</section>";
@@ -8747,7 +8915,7 @@ function __qbMain(ctx) {
     // you first, then by tossups got and points
     const cards = (d.cards || []).slice().sort((a, b) => (who(b.mid).you - who(a.mid).you) || (b.got - a.got) || (b.points - a.points)).map((x) => playerCard(x, d, who)).join("");
     if (R.shared) html += (cards ? '<section class="rp-sec" id="rp-players" aria-label="Players"><div class="rp-sec-head"><h2>Players</h2></div><div class="pcards">' + cards + "</div></section>" : "") + "</div>";
-    else html += '<section class="rp-sec" id="rp-players" aria-label="Players"><div class="rp-sec-head"><h2>' + (seeAll ? "Players" : "Your card") + "</h2>" + (seeAll ? "" : info("The captain and admins see every player's card.", "Who sees every card")) + '</div><div class="pcards">' + (cards || '<div class="cl-card pc-note"><p>You didn\'t play in this one.</p></div>') + "</div></section></div>";
+    else html += '<section class="rp-sec" id="rp-players" aria-label="Players"><div class="rp-sec-head"><h2>' + (seeAll ? "Players" : "Your Card") + "</h2>" + (seeAll ? "" : info("The captain and admins see every player's card.", "Who sees every card")) + '</div><div class="pcards">' + (cards || '<div class="cl-card pc-note"><p>You didn\'t play in this one.</p></div>') + "</div></section></div>";
     c.innerHTML = html;
     c.onclick = (e) => {
       const b = e.target.closest("button"); if (!b) return;
@@ -8756,7 +8924,7 @@ function __qbMain(ctx) {
       if (b.dataset.pc) { R.pc[b.dataset.pc] = !R.pc[b.dataset.pc]; const card = b.closest(".pcard"); if (card) card.classList.toggle("open", !!R.pc[b.dataset.pc]); b.textContent = R.pc[b.dataset.pc] ? "Less" : "More"; b.setAttribute("aria-expanded", String(!!R.pc[b.dataset.pc])); return; }
       if (b.dataset.goClubs) { open(b.dataset.goClubs); return; }
       if (b.hasAttribute("data-rp-share")) {
-        shareDialog({ title: "Share this report", note: "Anyone with this link can read this report. No account needed.", req: { kind: "diag", diag: R.id }, cardsOption: !!d.canSeeAll });
+        shareDialog({ title: "Share This Report", note: "Anyone with this link can read this report. No account needed.", req: { kind: "diag", diag: R.id }, cardsOption: !!d.canSeeAll });
         return;
       }
       if (b.hasAttribute("data-rp-delete")) {
@@ -8809,10 +8977,10 @@ function __qbMain(ctx) {
     return '<article class="cl-card pcard' + (open ? " open" : "") + '" aria-label="' + esc(p.name) + '"><header class="pc-head">' + av(p) + '<div class="pc-who"><b>' + nm(p) + "</b><small>" + (cap ? "Captain" : p.former ? "Former member" : handleText(p)) + "</small></div>" + (p.you ? '<span class="badge cl-you">You</span>' : "") +
       (hasTu ? '<button type="button" class="btn btn-ghost btn-sm pc-toggle" data-pc="' + esc(x.mid) + '" aria-expanded="' + open + '">' + (open ? "Less" : "More") + "</button>" : "") + "</header>" +
       (hasTu ? '<dl class="pc-stats"><div><dt>Tossups</dt><dd>' + x.got + "<small>/" + (s.got || 0) + "</small></dd></div><div><dt>Powers</dt><dd>" + x.powers + '</dd></div><div><dt>Neg rate</dt><dd class="' + (x.negRate > 30 ? "warn" : "") + '">' + (x.buzzes ? x.negRate + "%" : "—") + "</dd></div><div><dt>Points</dt><dd>" + x.points + "</dd></div></dl>" +
-        '<div class="pc-more"><div class="pc-sec"><h3 class="eyebrow">Buzz depth</h3>' + (x.depth != null ? '<span class="depth-track" aria-hidden="true">' + (s.depth != null ? '<i class="team" style="left:' + s.depth + '%"></i>' : "") + '<i class="me" style="left:' + x.depth + '%"></i></span><div class="depth-scale" aria-hidden="true"><span>start</span><span>end</span></div><p class="pc-line">At <b>' + x.depth + "%</b> on average." + (s.depth != null ? " Team: " + s.depth + "%." : "") + "</p>" : '<p class="pc-line cl-dim">No correct buzzes.</p>') + "</div>" +
-        '<div class="pc-sec"><h3 class="eyebrow">Share of the team\'s tossups</h3>' + ((x.scored || []).length ? x.scored.map((sc) => brow(esc(SHORT[sc[0]] || sc[0]), pct(sc[1], sc[2]), sc[1] + "/" + sc[2], "acc")).join("") : '<p class="pc-line cl-dim">None yet.</p>') + "</div>" +
-        ((x.cats || []).length ? '<div class="pc-sec"><h3 class="eyebrow">By category</h3>' + x.cats.map((cc) => brow(esc(SHORT[cc.cat] || cc.cat), pct(cc.got, cc.buzzes), cc.got + "/" + cc.buzzes + (cc.negs ? " · " + cc.negs + "N" : ""), "acc")).join("") + "</div>" : "") +
-        ((x.hist || []).some(Boolean) ? '<div class="pc-sec"><h3 class="eyebrow">Where their right buzzes land</h3>' + histSvg({ ok: x.hist, neg: [] }).replace('class="rp-hist"', 'class="rp-hist mini"') + "</div>" : "") +
+        '<div class="pc-more"><div class="pc-sec"><h3 class="eyebrow">Buzz Depth</h3>' + (x.depth != null ? '<span class="depth-track" aria-hidden="true">' + (s.depth != null ? '<i class="team" style="left:' + s.depth + '%"></i>' : "") + '<i class="me" style="left:' + x.depth + '%"></i></span><div class="depth-scale" aria-hidden="true"><span>start</span><span>end</span></div><p class="pc-line">At <b>' + x.depth + "%</b> on average." + (s.depth != null ? " Team: " + s.depth + "%." : "") + "</p>" : '<p class="pc-line cl-dim">No correct buzzes.</p>') + "</div>" +
+        '<div class="pc-sec"><h3 class="eyebrow">Share of the Team\'s Tossups</h3>' + ((x.scored || []).length ? x.scored.map((sc) => brow(esc(SHORT[sc[0]] || sc[0]), pct(sc[1], sc[2]), sc[1] + "/" + sc[2], "acc")).join("") : '<p class="pc-line cl-dim">None yet.</p>') + "</div>" +
+        ((x.cats || []).length ? '<div class="pc-sec"><h3 class="eyebrow">By Category</h3>' + x.cats.map((cc) => brow(esc(SHORT[cc.cat] || cc.cat), pct(cc.got, cc.buzzes), cc.got + "/" + cc.buzzes + (cc.negs ? " · " + cc.negs + "N" : ""), "acc")).join("") + "</div>" : "") +
+        ((x.hist || []).some(Boolean) ? '<div class="pc-sec"><h3 class="eyebrow">Where Their Right Buzzes Land</h3>' + histSvg({ ok: x.hist, neg: [] }).replace('class="rp-hist"', 'class="rp-hist mini"') + "</div>" : "") +
         ((x.answers || []).length ? '<div class="pc-sec"><h3 class="eyebrow">Got</h3><p class="pc-line">' + esc(x.answers.join(", ")) + "</p></div>" : "") +
         '<div class="pc-sec"><h3 class="eyebrow">Negs</h3><p class="pc-line' + (x.negsIn ? "" : " cl-dim") + '">' + (x.negsIn ? esc(x.negsIn) : "None") + "</p>" + ((x.negAnswers || []).length ? '<p class="pc-line cl-dim">On ' + esc(x.negAnswers.join(", ")) + "</p>" : "") + "</div>" + (trend ? '<p class="pc-trend">' + esc(trend) + "</p>" : "") + "</div>"
         : '<p class="pc-line cl-dim">Bonuses are scored for the team.</p>') + "</article>";
@@ -8836,7 +9004,7 @@ function __qbMain(ctx) {
     const key = kind + "|" + period, url = "/api/leaderboards/groups?kind=" + kind + "&period=" + period;
     // (15.164) what's kept (app.js one-click-ahead fetches every period and kind) at once, then the server's if it differs
     const kept = (S.groups && S.groups.key === key && S.groups.d) || (API.peek && API.peek(url)) || null;
-    box.innerHTML = kept ? groupsHtml(kept, kind) : loading("Loading the leaderboard…");
+    box.innerHTML = kept ? groupsHtml(kept, kind) : skPeople(8);
     const d = await getNew(url);
     S.groups = { key, d };
     if (box.isConnected && (!kept || JSON.stringify(kept) !== JSON.stringify(d))) box.innerHTML = groupsHtml(d, kind);
@@ -13659,10 +13827,20 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
   // the read-only routes' answers, kept by address (the question database doesn't change under them): a page seen
   // before, or fetched ahead, paints at once
   const kept = new Map();
+  // (15.169) the Tags tab's first lists (the same for everyone, from the question database) are kept between visits
+  // (app.js Keep): a reload opens on them at once, and the server's copy is kept for the next time
+  const KEEP_URL = /^\/api\/topics\/(search\?limit=40&offset=0&q=(&|$)|frequent\?)/;
   function cget(url) {
     let p = kept.get(url);
     if (p) { kept.delete(url); kept.set(url, p); return p; }
-    p = API.get(url);
+    const K = typeof IS_WEB !== "undefined" && IS_WEB && KEEP_URL.test(url) ? window.QBKeep : null, k = K ? K.get("t:" + url) : null;
+    if (k && k.d) {
+      p = Promise.resolve(k.d);
+      API.get(url).then((d) => { if (d && !d.error) K.set("t:" + url, d); }, () => {});
+    } else {
+      p = API.get(url);
+      if (K) p.then((d) => { if (d && !d.error) K.set("t:" + url, d); }, () => {});
+    }
     kept.set(url, p);
     p.then((d) => { if (!d || d.error) kept.delete(url); }, () => kept.delete(url));
     while (kept.size > 120) kept.delete(kept.keys().next().value);
@@ -13908,10 +14086,15 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
     runSearch(true);
     if (!matchMedia("(pointer: coarse)").matches) setTimeout(() => inp.focus(), 0);
   }
+  // (15.169) the list's rows as they'll stand, while the first answer is on its way (never an empty page)
+  const skBar = (w, cls) => '<span class="sk' + (cls ? " " + cls : "") + '" style="width:' + w + '"></span>';
+  const tagRowsSkel = (n) => '<div class="list tg-list sk-rows" aria-hidden="true">' + Array.from({ length: n }, (_, i) =>
+    '<div class="list-row tg-row sk-card"><span class="tg-dot"></span><span class="tg-name"><b>' + skBar((14 + (i * 7) % 12) + "ch", "sk-t") + "</b><small>" + skBar((18 + (i * 5) % 14) + "ch") + '</small></span><span class="tg-n num">' + skBar("4ch") + "</span></div>").join("") + "</div>";
+  const cluesSkel = (n) => '<div class="tg-clues" aria-hidden="true">' + Array.from({ length: n }, () => '<article class="tg-clue sk-card">' + (typeof SKEL !== "undefined" ? SKEL.question() : "") + "</article>").join("") + "</div>";
   async function runSearch(fresh) {
     const el = document.getElementById("tg-results"); if (!el) return;
     const seq = ++V.seq;
-    if (fresh) { V.list = []; V.total = 0; }
+    if (fresh) { V.list = []; V.total = 0; if (!el.firstElementChild) el.innerHTML = tagRowsSkel(12); }
     const kinds = famKinds(V.fam);
     let d = null;
     try { d = await cget("/api/topics/search?limit=40&offset=" + V.list.length + "&q=" + encodeURIComponent(V.q.trim()) + (kinds.length ? "&kinds=" + encodeURIComponent(kinds.join(",")) : "")); } catch (e) { d = null; }
@@ -13947,7 +14130,20 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
     }
     if (!c) return;
     V.pending = null;
-    c.innerHTML = '<div class="db-page db-topic">' + loadingBarHtml("Loading…") + "</div>";
+    // (15.169) the tag's page at once: what its row in the list knows (its name, kind, group), outlines where its
+    // numbers and clues go, and its tabs and buttons as they'll be
+    const r = (V.list || []).find((x) => String(x.id) === String(id)) || null;
+    c.innerHTML = `<div class="db-page db-topic sk-page" aria-busy="true">
+      <button type="button" class="btn btn-ghost btn-sm tg-back" disabled>${ic("left", 14)}All tags</button>
+      <section class="tg-hero" style="--c:${kindColor(r && r.kind)}">
+        <div class="tg-title"><h2>${r ? esc(r.name) : skBar("14ch", "sk-t")}</h2><span class="tg-kind">${r ? esc(r.kind || "tag") : skBar("5ch")}</span></div>
+        <p class="tg-sub">${r && r.group ? esc(r.group.replace(/ > /g, " › ")) : skBar("24ch")}</p>
+        <div class="tg-stats"><span>${skBar("10ch")}</span><span>${skBar("8ch")}</span><span>${skBar("12ch")}</span></div>
+        <div class="tg-actions"><button type="button" class="btn btn-primary" disabled>${ic("play", 14)}Play</button><button type="button" class="btn" disabled>${ic("search", 14)}Questions</button></div>
+      </section>
+      <div class="qrow tg-tabs"><div class="seg" role="group" aria-label="Show"><button type="button" aria-pressed="true" disabled>Clues</button><button type="button" aria-pressed="false" disabled>Related</button></div></div>
+      <div id="tg-body">${cluesSkel(4)}</div>
+    </div>`;
     let d = null;
     try { d = await cget(tagUrl(id)); } catch (e) { d = null; }
     const t = d && d.tag;
@@ -13998,7 +14194,7 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
       return;
     }
     const seq = ++V.seq;
-    if (fresh) { V.clues = []; V.cluesTotal = 0; el.innerHTML = loadingBarHtml("Loading clues…"); }
+    if (fresh) { V.clues = []; V.cluesTotal = 0; el.innerHTML = cluesSkel(4); }
     let d = null;
     try { d = await cget(cluesUrl(t.id, V.qtype, V.role, V.clues.length)); } catch (e) { d = null; }
     if (seq !== V.seq || !document.getElementById("tg-body")) return;
@@ -14088,7 +14284,7 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
     host.innerHTML = `<div class="stats-section tst" data-coll="stats:topics"><div class="stats-section-title">Topics</div>
       ${tiers.length ? `<div class="tst-tiers">${tiers.map((x) => `<div class="tst-tier"><span class="ttier ttier-${x.tier}">${TIER_NAME[x.tier]}</span><b class="num">${pct(x)}</b><small>${plural(x.heard, "tossup")}</small></div>`).join("")}</div>` : ""}
       <div class="tst-cols">${list("Strongest", d.strong)}${list("Weakest", d.weak)}</div>
-      ${d.missedCanon && d.missedCanon.length ? `<div class="tst-col tst-missed"><h4>Canon answers to review</h4><div class="topics"><div class="trow-v">${d.missedCanon.map((x) => tagChip(x)).join("")}</div></div></div>` : ""}
+      ${d.missedCanon && d.missedCanon.length ? `<div class="tst-col tst-missed"><h4>Canon Answers to Review</h4><div class="topics"><div class="trow-v">${d.missedCanon.map((x) => tagChip(x)).join("")}</div></div></div>` : ""}
     </div>`;
   }
 
@@ -14101,7 +14297,2085 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
     clues: (id, opts) => API.get("/api/topics/clues?id=" + encodeURIComponent(id || "") + "&qtype=" + ((opts && opts.qtype) || "tossup") + "&limit=" + ((opts && opts.limit) || 25)).then((d) => d || { clues: [], total: 0 }),
   };
 
+  // (15.169) the Tags tab's first list, fetched ahead (app.js one-click-ahead, from the home and the Database)
+  const warmList = () => (enabled() ? cget("/api/topics/search?limit=40&offset=0&q=").catch(() => {}) : Promise.resolve());
   window.QBTopics = { enabled, wanted, setWanted, check, onChange, topicsOf, chipsHtml, fill, resultPanel, suggest, kindColor, renderTab, openTag, webPath, pendingTag,
-    runFrequency, roleSegHtml, setRole, renderStats, prefetch, pluginApi, TIERS, TIER_NAME };
+    runFrequency, roleSegHtml, setRole, renderStats, prefetch, pluginApi, warmList, TIERS, TIER_NAME };
+})();
+
+
+;/* ── play.js (bundled by build-update) ── */
+// (15.167) The games, for testers and admins on the website (server.js featuresOf "games", app.js canUseGames):
+// the Games page (/games) with the player level and weekly quests, Christmas (Santa's Quest and its gingerbread hunt,
+// Elves vs Reindeer, the passport, Santa's mailroom), Trials, the bot gauntlet, the community boss, the year's events
+// and their quests, and the year in review; plus the hot streak and the session tally in practice, the tug of war and
+// the signs on the Christmas home, the gingerbread men hidden around the site, the friends' moments on Friends, and
+// level chips by names. The state is the server's (web/play.mjs, /api/play/*). Loaded before app.js (like clubs.js):
+// app.js's helpers (API, Account, escapeHtml, ic, goTo, state …) are reached only inside functions, at run time.
+// 15.168: levels are only numbers, Trials moved in, club leagues and the friends tab went (moments are on Friends),
+// the quest page is the map alone with the hunt and the safes under it, letters come at random and ship presents.
+(function () {
+  "use strict";
+  const DAY = 864e5;
+  const P = { tab: "christmas", view: "hub", me: null, quest: null, chapter: null, mail: null, evr: null, run: 0, best: 0, session: null, stop: null };
+  const H = (s) => escapeHtml(String(s == null ? "" : s));
+  const fmt = (n) => Number(n || 0).toLocaleString();
+  const on = () => typeof canUseGames === "function" && canUseGames();
+  const tzMin = () => -new Date().getTimezoneOffset();
+  // (15.169) instant pages (the user: never "Loading" on an empty page): every read is kept (in memory, and in this
+  // browser for the next visit) and shown at once, then the server's answer replaces it in place when it changed.
+  // Right after something you did (a post), reads wait for the server instead, so nothing stale shows.
+  const VC = new Map(); let VC_POST = 0;
+  const vcKey = (p) => { let u = ""; try { u = (Account.user && (Account.user.handle || Account.user.email)) || ""; } catch (e) {} return "qb-plc:" + u + ":" + String(p).replace(/([?&])tz=-?\d+(&|$)/, "$1").replace(/[?&]$/, ""); };
+  function vcGet(p) {
+    const k = vcKey(p); if (VC.has(k)) return VC.get(k);
+    try { const s = localStorage.getItem(k); if (s) { const c = JSON.parse(s); VC.set(k, c); return c; } } catch (e) {}
+    return null;
+  }
+  function vcSet(p, v) {
+    if (!v || v.error) return;
+    const k = vcKey(p), c = { v, at: Date.now() }; VC.set(k, c);
+    try { const s = JSON.stringify(c); if (s.length < 150000) localStorage.setItem(k, s); } catch (e) {}
+  }
+  let vcRefresh = 0;
+  function refreshSoon() { clearTimeout(vcRefresh); vcRefresh = setTimeout(() => { if (document.querySelector("#games-screen.active") && !P.in3d && on()) render(); }, 80); }
+  const api = (path) => {
+    const c = vcGet(path), usable = c && c.at > VC_POST;
+    const net = API.get("/api/play/" + path).then((v) => { vcSet(path, v); if (usable && JSON.stringify(c.v) !== JSON.stringify(v)) refreshSoon(); return v; });
+    if (usable) { net.catch(() => {}); return Promise.resolve(c.v); }
+    return net;
+  };
+  const post = (path, body) => { VC_POST = Date.now(); return API.post("/api/play/" + path, body || {}).finally(() => { VC_POST = Date.now(); }); };
+  // the outline of a games page while its first answer is on its way (only ever on a first visit)
+  const skb = (w, cls) => (typeof skBar === "function" ? skBar(w, cls) : `<span class="sk ${cls || ""}" style="width:${w}"></span>`);
+  const plSkel = (n = 3) => `<div class="sk-page pl-skel" aria-hidden="true">` + Array.from({ length: n }, (_, i) => `<section class="hcard pl-card sk-card"><div class="pl-head"><div>${skb(["14ch", "18ch", "11ch"][i % 3], "sk-t")}${skb(["26ch", "20ch", "30ch"][i % 3])}</div></div>${skb("100%", "sk-line")}${skb("86%", "sk-line")}${skb("64%", "sk-line")}</section>`).join("") + `</div>`;
+  // the games' data, fetched after the first screen so even a first visit to Games is instant
+  function prefetchGames() {
+    if (!on()) return;
+    const tz = tzMin();
+    for (const p of ["me", "quest?id=xmas&tz=" + tz, "evr", "mail"]) api(p).catch(() => {});
+    setTimeout(() => { try { npImport().catch(() => {}); npFonts(); } catch (e) {} }, 1200);   // (the 3D engine too, a little later: Play opens at once)
+  }
+  try { (typeof afterFirstScreen === "function" ? afterFirstScreen : (f) => setTimeout(f, 3000))(() => setTimeout(prefetchGames, 400)); } catch (e) {}
+  document.addEventListener("pointerover", (e) => { if (e.target && e.target.closest && e.target.closest("#tb-games, [data-pl-sign], .pl-cardtow")) { if (!prefetchGames._at || Date.now() - prefetchGames._at > 30e3) { prefetchGames._at = Date.now(); prefetchGames(); } } }, { passive: true });
+  // the level chip's colours, a step every ten levels
+  const TIER = ["#8b949e", "#56d364", "#58a6ff", "#bc8cff", "#e3b341", "#ff7b72", "#39c5cf", "#f778ba", "#ffa657", "#a5e05b", "#ff6f91", "#d2a8ff", "#ffd23f"];
+  const tierColor = (t) => TIER[Math.max(0, Math.min(TIER.length - 1, t | 0))];
+  function levelChip(l, big) {
+    if (!l || !l.level) return "";
+    return `<span class="pl-lv${big ? " big" : ""}" style="--lv:${tierColor(l.tier)}" title="Level ${l.level}">${l.level}</span>`;
+  }
+  const rootColor = (r) => (typeof ROOT_COLOR !== "undefined" && ROOT_COLOR[r]) || "#8b949e";
+  const catName = (r) => (r === "Fine Arts" ? "Fine arts" : r === "Theology" ? "Religion" : r === "Social Science" ? "Social science" : r === "Pop Culture" ? "Pop culture" : r === "Current Events" ? "Current events" : r || "");
+  const strip = (h) => { const d = document.createElement("div"); d.innerHTML = String(h || ""); return d.textContent || ""; };
+  const reduceMotion = () => { try { return matchMedia("(prefers-reduced-motion: reduce)").matches; } catch (e) { return false; } };
+  // the few icons the app's set (ICON) doesn't have
+  const XIC = { gift: '<rect x="4" y="9" width="16" height="11" rx="1.5"/><path d="M3 6h18v3H3zM12 6v14M12 6c-2-4-6-3-4 0M12 6c2-4 6-3 4 0"/>', map: '<path d="M9 4 3 6v14l6-2 6 2 6-2V4l-6 2z"/><path d="M9 4v14M15 6v14"/>', key: '<circle cx="8" cy="12" r="4"/><path d="M12 12h9M18 12v3M21 12v2"/>', up: '<path d="M6 15l6-6 6 6"/>', plus: '<path d="M12 5v14M5 12h14"/>' };
+  const icx = (n, s) => (XIC[n] ? `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${XIC[n]}</svg>` : ic(n, s));
+  const fnv = (s) => { let h = 0x811c9dc5; s = String(s); for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193) >>> 0; } return h; };
+
+  // ── quest questions on the app's reader: _questionById (app.js) asks here first; judged in the page (an own _hidden),
+  // never recorded as practice (the server has no such question) ──
+  const CQ = new Map();
+  function addCustom(list, meta) {
+    const ids = [];
+    for (const t of list || []) {
+      const id = "play:" + t.id;
+      CQ.set(id, {
+        id, question: t.question, question_sanitized: strip(t.question).replace(/\s+/g, " ").trim(), answer: t.answer, answer_sanitized: strip(t.answer).replace(/\s+/g, " ").trim(),
+        category: t.root === "Religion" ? "Theology" : t.root, subcategory: "", alternate_subcategory: "", category_path: (t.root === "Religion" ? "Theology" : t.root) + " > " + (meta.title || ""),
+        difficulty: Number(t.difficulty) || 3, set_name: meta.set || "OnlineQuiz games", set_year: 2026, packet_number: null, question_number: null, flags: "[]", tags: "{}",
+        _hidden: { accept: (t.alts || []).map(String), prompt: [], antiprompt: [], reject: [] }, _custom: true,
+      });
+      ids.push(id);
+    }
+    return ids;
+  }
+  function customQ(kind, id) { if (kind !== "tossups") return null; const q = CQ.get(String(id)); return q ? { tossup: q } : null; }
+  const isCustom = (id) => CQ.has(String(id));
+
+  // ── the page ──
+  // (15.169) the level and the week's quests live on the profile now (drawYou, through QBPlay.drawYou)
+  // (round 6; the user: "remove the gauntlet and boss games. also remove the events tab on games. make all of the christmas
+  // games their own page on games") a tab for each game; the Christmas ones open their own page under the same tabs
+  const TABS = [["quest", "Santa's Quest"], ["mail", "Santa's Mailroom"], ["evr", "Elves vs Reindeer"], ["trials", "Trials"]];   // (the user: "keep the code for your 2026 but remove it for now": drawYear and openYear stay, no tab; it's to be a pop-up Dec 30 to Jan 1)
+  const HUB_TABS = new Set(["trials"]);   // ("year", Your 2026, is off for now: its page and code stay, no tab, no route)
+  function goTab(k) {
+    if (k === "mail") return go("mail");
+    if (k === "evr") return go("evr");
+    if (k === "passport") return go("quest", { questId: "xmas", chapterN: null });   // (retired: the user, "remove christmas around the world")
+    if (HUB_TABS.has(k)) { P.tab = k; return go("hub"); }
+    return go("quest", { questId: "xmas", chapterN: null });   // (Santa's Quest; and the old Christmas, Gauntlet, Boss and Events tabs)
+  }
+  const tabsHtml = (active) => `<div class="db-tabs pl-tabs" role="tablist">${TABS.map(([k, t]) => `<button type="button" class="db-tab${active === k ? " active" : ""}" data-pl-tab="${k}" role="tab" aria-selected="${active === k}">${t}</button>`).join("")}</div>`;
+  // (the user: "im just locked here and none of these other pages open": the Mailroom drew its tabs but never wired them)
+  // one listener on the container takes every page's tab clicks, so no page can forget them
+  const wireTabs = (el) => {
+    const c = box(); if (!c || c._plTabs) return;
+    c._plTabs = true;
+    c.addEventListener("click", (e) => { const b = e.target.closest("[data-pl-tab]"); if (b && c.contains(b)) { e.preventDefault(); goTab(b.dataset.plTab); } });
+  };
+  // each draw of a page is numbered: a slow answer for a page you've already left never draws over the one you picked
+  let RSEQ = 0;
+  const box = () => document.getElementById("games-container");
+  function open(seg) {
+    seg = (seg || []).filter(Boolean);
+    if (seg[0] === "passport" || (seg[0] === "quest" && seg[1] === "passport")) seg = ["quest", "xmas"];   // (Christmas Around the World is retired: its links open Santa's Quest)
+    if (seg[0] === "quest" && seg[1]) { P.view = "quest"; P.questId = seg[1]; P.chapterN = seg[2] && /^\d+$/.test(seg[2]) ? Number(seg[2]) : null; P.focus = seg[2] === "hunt" ? "hunt" : null; P.bonus = seg[3] === "bonus"; }
+    else if (seg[0] === "mail") { P.view = "mail"; }
+    else if (seg[0] === "evr") { P.view = "evr"; }
+    else if (seg[0] && HUB_TABS.has(seg[0])) { P.view = "hub"; P.tab = seg[0]; }
+    else { P.view = "quest"; P.questId = seg[0] === "passport" ? "passport" : "xmas"; P.chapterN = null; P.focus = null; P.bonus = false; }   // (/games: Santa's Quest)
+    render();
+  }
+  function webPath() {
+    if (P.view === "quest") return "/games/quest/" + P.questId + (P.chapterN ? "/" + P.chapterN + (P.bonus ? "/bonus" : "") : P.focus === "hunt" ? "/hunt" : "");
+    if (P.view === "mail") return "/games/mail";
+    if (P.view === "evr") return "/games/evr";
+    return "/games" + (HUB_TABS.has(P.tab) ? "/" + P.tab : "");
+  }
+  function go(view, o) { Object.assign(P, { view, focus: null, bonus: false }, o || {}); render(); try { if (typeof qbWebPathSync === "function") qbWebPathSync(); } catch (e) {} }
+  // from anywhere (the home's signs, a hint): to one of the Christmas games
+  function goEvent(k) {
+    const seg = { quest: ["quest", "xmas"], hunt: ["quest", "xmas"], mail: ["mail"], evr: ["evr"], passport: ["quest", "xmas"], christmas: ["quest", "xmas"] }[k] || ["quest", "xmas"];
+    if (document.querySelector("#games-screen.active")) { open(seg); try { qbWebPathSync(); } catch (e) {} }
+    else if (typeof openGames === "function") openGames(seg).then(() => { try { qbWebPathSync(); } catch (e) {} });
+    else goTo("games");
+  }
+  function setTitle(t) { const el = document.querySelector("#games-screen .top-bar-title"); if (el) el.textContent = t; try { updateTopbar(); } catch (e) {} }
+  async function render() {
+    const el = box(); if (!el) return;
+    wireTabs(el);
+    const my = ++RSEQ;
+    if (!on()) { el.innerHTML = ""; return; }
+    // the same page drawn again (fresher data) keeps where you'd scrolled to
+    const key = P.view === "quest" ? P.questId : P.view === "hub" ? "hub:" + P.tab : P.view;
+    let sc = null; for (let e = el; e && e !== document.body; e = e.parentElement) if (e.scrollHeight > e.clientHeight && /auto|scroll/.test(getComputedStyle(e).overflowY)) { sc = e; break; }
+    if (sc && el.dataset.plk === key) { const y = sc.scrollTop; requestAnimationFrame(() => { if (sc.scrollTop < y) sc.scrollTop = y; }); }
+    el.dataset.plk = key;
+    if (P.view === "hub" || P.view === "quest" && P.chapterN) el.dataset.plq = "";
+    // the top bar's title changes with the click, not when the page's answer comes
+    // (2026-11-29, the user: "change the top to say Games for all of these") every page with the Games tabs is titled Games
+    const T0 = P.view === "mail" || P.view === "evr" || P.view === "hub" || (P.view === "quest" && !P.chapterN && (P.questId === "xmas" || P.questId === "passport")) ? "Games" : "";
+    if (T0) setTitle(T0);
+    if (P.view === "quest") return P.chapterN ? renderChapter() : renderQuest();
+    if (P.view === "mail") return renderMail();
+    if (P.view === "evr") return renderEvr();
+    setTitle("Games");
+    if (!HUB_TABS.has(P.tab)) P.tab = "trials";
+    el.innerHTML = `${tabsHtml(P.tab)}<div class="pl-page"><div id="pl-body"></div></div>`;
+    wireTabs(el);
+    const body = el.querySelector("#pl-body");
+    const draw = { trials: drawTrials, year: drawYear }[P.tab] || drawTrials;
+    try { await draw(body); } catch (e) { console.error(e); if (my === RSEQ) body.innerHTML = `<p class="pl-err">${H(errText(e))}</p>`; }
+    if (my === RSEQ) huntScanSoon();
+  }
+  const errText = (e) => (e && e.message) || "Couldn't load this. Try again in a moment.";
+  const card = (cls, inner, attrs) => `<section class="hcard pl-card ${cls || ""}"${attrs || ""}>${inner}</section>`;
+  const head = (title, sub, right) => `<div class="pl-head"><div><h2>${title}</h2>${sub ? `<p class="pl-sub">${sub}</p>` : ""}</div>${right || ""}</div>`;
+  const bar = (pct, color, cls) => `<span class="pl-bar ${cls || ""}"><i style="width:${Math.max(0, Math.min(100, pct))}%${color ? ";--c:" + color : ""}"></i></span>`;
+  const tip = (t) => `<span class="qb-info" data-tip="${H(t)}">i</span>`;
+  // a small window of the site's kind (Escape and the backdrop close it)
+  function modal(id, inner, opts = {}) {
+    document.getElementById(id)?.remove();
+    const el = document.createElement("div");
+    el.id = id; el.className = "qb-overlay review-ovl ach-ovl" + (opts.cls ? " " + opts.cls : "") + (P.in3d ? " pl-over3d" : "");
+    el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); if (opts.label) el.setAttribute("aria-label", opts.label);
+    el.innerHTML = inner;
+    const close = () => { document.removeEventListener("keydown", onKey, true); animateRemove(el); if (opts.onClose) opts.onClose(); };
+    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } else if (opts.onKey) opts.onKey(e); };
+    document.addEventListener("keydown", onKey, true);
+    el.addEventListener("click", (e) => { if (e.target === el) close(); });
+    document.body.appendChild(el);
+    el.querySelectorAll("[data-close]").forEach((b) => b.onclick = close);
+    return { el, close };
+  }
+
+  // ── You: the level and this week's quests ──
+  async function loadMe(force) { if (!force && P.me && Date.now() - P.me._at < 20e3) return P.me; const d = await api("me"); d._at = Date.now(); P.me = d; paintTopChip(); return d; }
+  // (round 6; the user: "move the player level thing up into the player name box", "add daily quests") the level sits in
+  // the profile's name box (#pf-level); under it this week's quests and today's, side by side, one height
+  const questRow = (q) => `<div class="pl-quest${q.done ? " done" : ""}${q.mp ? " mp" : ""}"><span class="pl-q-ic">${q.done ? ic("check", 15) : q.mp ? ic("users", 15) : ic(q.daily ? "calendar" : "sparkle", 15)}</span><div class="pl-q-mid"><span class="pl-q-t">${H(q.text)}</span>${bar(Math.max(q.have ? 3 : 0, (100 * q.have) / q.n), q.done ? "var(--green)" : "var(--accent)", "q")}</div><span class="pl-q-n num">${q.done ? "Done" : fmt(q.have) + " of " + fmt(q.n)}</span>${q.mp && !q.done ? `<button type="button" class="btn btn-sm pl-q-go" data-pl-rooms>Rooms</button>` : ""}</div>`;
+  function levelHtml(d) {
+    const l = d.level, pct = l.need ? (100 * l.into) / l.need : 100;
+    return `<div class="pl-lvl-top">${levelChip(l, true)}<div><div class="pl-lvl-title">Level ${l.level}</div><div class="pl-sub">${fmt(d.xp)} XP in all</div></div></div>
+      <div class="pl-lvl-bar">${bar(pct, tierColor(l.tier), "lg")}<div class="pl-lvl-n num"><span>${fmt(l.into)} / ${fmt(l.need)} XP</span><span>${fmt(l.need - l.into)} to level ${l.level + 1}</span></div></div>`;
+  }
+  // the name box's level (the user: "make it longer, the level. and put the level number to the left of the level progress
+  // bar"): the chip, then the title, the bar and the numbers beside it, as wide as the box allows
+  function levelRowHtml(d) {
+    const l = d.level, pct = l.need ? (100 * l.into) / l.need : 100;
+    return `<div class="pf-lvl-row">${levelChip(l, true)}<div class="pf-lvl-main"><div class="pf-lvl-head"><span class="pl-lvl-title">Level ${l.level}</span><span class="pl-sub num">${fmt(d.xp)} XP in all</span></div>
+      ${bar(pct, tierColor(l.tier), "lg")}<div class="pl-lvl-n num"><span>${fmt(l.into)} / ${fmt(l.need)} XP</span><span>${fmt(l.need - l.into)} to level ${l.level + 1}</span></div></div></div>`;
+  }
+  async function drawYou(body) {
+    const d = await loadMe(true);
+    seenQuests(d);
+    const slot = document.getElementById("pf-level");
+    if (slot) { slot.innerHTML = levelRowHtml(d); slot.hidden = false; }
+    const weekN = (d.quests || []).filter((q) => q.done).length, dayN = (d.daily || []).filter((q) => q.done).length;
+    body.innerHTML = `<div class="pl-grid pl-you">
+      ${slot ? "" : card("pl-level", levelHtml(d))}
+      ${card("pl-quests", head("This Week's Quests " + tip(fmt(d.xpQuest || 150) + " XP a quest. Finish all three for a streak freeze, which saves your day streak once."), `${weekN} of 3 done · new ones Monday`) + `<div class="pl-qlist">${(d.quests || []).map(questRow).join("")}</div>`)}
+      ${(d.daily || []).length ? card("pl-quests pl-daily", head("Today's Quests " + tip(fmt(d.xpDaily || 40) + " XP a quest. New ones every day."), `${dayN} of ${(d.daily || []).length} done · new ones tomorrow`) + `<div class="pl-qlist">${(d.daily || []).map(questRow).join("")}</div>`) : ""}
+    </div>`;
+    body.querySelectorAll("[data-pl-rooms]").forEach((b) => b.onclick = () => goTo("multiplayer"));
+  }
+  // (round 6; the user: "give the achievement pop up notif upon completing quests") a quest met since the page last knew
+  // pops up like an achievement. What's done is remembered per account, week and day, so each pops once; the first look
+  // at a week or a day only remembers.
+  function seenQuests(d) {
+    if (!d) return;
+    let mem = {}; try { mem = JSON.parse(localStorage.getItem("qb-quests-seen") || "{}") || {}; } catch (e) { mem = {}; }
+    const who = (window.Account && Account.user && Account.user.id) || "me";
+    const sets = [["w" + ((d.week && d.week.key) || ""), d.quests || [], d.xpQuest || 150], ["d" + (((d.daily || [])[0] || {}).id || "").replace(/-\d+$/, ""), d.daily || [], d.xpDaily || 40]];
+    let changed = false;
+    for (const [k, qs, xp] of sets) {
+      if (!qs.length) continue;
+      const key = who + "|" + k, had = mem[key], now = qs.filter((q) => q.done).map((q) => q.id);
+      if (!had) { mem[key] = now; changed = true; continue; }
+      for (const q of qs) if (q.done && !had.includes(q.id)) { had.push(q.id); changed = true; popQuest(q, xp); }
+    }
+    if (changed) { const keys = Object.keys(mem); for (const k of keys.slice(0, Math.max(0, keys.length - 12))) delete mem[k]; try { localStorage.setItem("qb-quests-seen", JSON.stringify(mem)); } catch (e) {} }
+  }
+  function popQuest(q, xp) {
+    if (typeof queueAchievementPopup !== "function") return;
+    queueAchievementPopup({ name: q.text, desc: "+" + fmt(xp) + " XP", popTitle: q.daily ? "Daily Quest Complete" : "Quest Complete", popIcon: `<span class="ach-quest-ic">${ic(q.daily ? "calendar" : "sparkle", 22)}</span>` });
+  }
+  // after answers: a look at the quests a few seconds after the last one (at most every 20 s), for testers
+  let questT = 0, questLast = 0;
+  function questsAfterAnswer() {
+    if (!on()) return;
+    clearTimeout(questT);
+    questT = setTimeout(() => { if (Date.now() - questLast < 20e3) return; questLast = Date.now(); loadMe(true).then((d) => seenQuests(d)).catch(() => {}); }, 3500);
+  }
+
+  // ── Trials (moved here from the top bar for testers): the Trials page itself, drawn in the tab ──
+  async function drawTrials(body) {
+    body.innerHTML = `<div class="pl-trials" id="pl-trials"></div>`;
+    if (typeof renderTrialsPage === "function") await renderTrialsPage(body.firstElementChild);
+  }
+
+  // ── Santa's Quest: the map (a night scene with the route, 24 stops, the sleigh where you are) ──
+  const SLEIGH = `<g class="mp-sleigh"><path d="M-17 2c4 7 12 9 24 7l9-11h-9l-4 5H-9z" fill="#e23d48"/><path d="M-20 11h30" stroke="#f6c945" stroke-width="2.4" stroke-linecap="round"/><path d="M-9-3c0-6 5-9 9-7l2 5" fill="#f2f8fc"/><circle cx="1" cy="-12" r="3.4" fill="#f2c09a"/><path d="M-2-14l6-6 3 6z" fill="#e23d48"/></g>`;
+  const GIFT = (got) => `<g class="mp-gift${got ? " got" : ""}"><rect x="-6" y="-4" width="12" height="9" rx="1.5"/><path d="M0-4v9M-6 0h12"/><path d="M0-4c-3-5-7-2-4 0M0-4c3-5 7-2 4 0" fill="none"/></g>`;
+  function mapLayout(n, cols) {
+    const W = cols === 8 ? 960 : 520, padX = cols === 8 ? 120 : 86, top = 96, rowH = cols === 8 ? 116 : 106;
+    const stepX = (W - 2 * padX) / (cols - 1), rows = Math.ceil(n / cols);
+    const pts = [];
+    for (let k = 0; k < n; k++) { const r = Math.floor(k / cols), i = k % cols; pts.push([padX + (r % 2 ? cols - 1 - i : i) * stepX, top + r * rowH]); }
+    return { pts, W, H: top + (rows - 1) * rowH + 104, padX, rowH, cols, rows };
+  }
+  function trail(L, upto) {
+    const p = L.pts; let d = `M${p[0][0]} ${p[0][1]}`;
+    for (let k = 1; k < upto; k++) { const [x, y] = p[k], [px, py] = p[k - 1]; if (y !== py) { const b = (x > L.W / 2 ? 1 : -1) * 64; d += ` C${px + b} ${py} ${x + b} ${y} ${x} ${y}`; } else d += ` L${x} ${y}`; }
+    return d;
+  }
+  function mapHtml(v, o = {}) {
+    const narrow = (box() && box().clientWidth < 620) || window.innerWidth < 620;
+    const L = mapLayout(v.chapters.length, narrow ? 4 : 8);
+    const lastDone = v.chapters.reduce((a, c, i) => (c.cleared ? i + 1 : a), 0);
+    const here = nextOpen(v);
+    const seed = (k) => (fnv("snow" + k) % 1000) / 1000;
+    const stars = Array.from({ length: 40 }, (_, k) => `<circle class="mp-star" cx="${(seed(k) * L.W).toFixed(0)}" cy="${(seed(k + 99) * (L.H * 0.55)).toFixed(0)}" r="${(0.6 + seed(k + 7) * 1.3).toFixed(1)}" style="--d:${(seed(k + 3) * 4).toFixed(2)}s"/>`).join("");
+    const flakes = reduceMotion() ? "" : Array.from({ length: 26 }, (_, k) => `<circle class="mp-flake" cx="${(seed(k + 50) * L.W).toFixed(0)}" cy="-10" r="${(1.2 + seed(k + 60) * 2).toFixed(1)}" style="--d:${(seed(k + 70) * 9).toFixed(2)}s;--t:${(7 + seed(k + 80) * 6).toFixed(1)}s;--h:${L.H + 20}px"/>`).join("");
+    const trees = [];
+    for (let k = 0; k < (narrow ? 8 : 14); k++) {
+      const x = (seed(k + 200) * (L.W - 60)) + 30, y = L.H - 18 - seed(k + 210) * 26, s = 0.7 + seed(k + 220) * 0.6;
+      trees.push(`<g class="mp-tree" transform="translate(${x.toFixed(0)} ${y.toFixed(0)}) scale(${s.toFixed(2)})"><path d="M0-34 14-8H6L16 6H-16L-6-8h-8z"/><rect x="-2.5" y="6" width="5" height="6"/></g>`);
+    }
+    const chs = o.ch || P.challenges || [];
+    const stops = v.chapters.map((c, k) => {
+      const [x, y] = L.pts[k], chal = chs.find((z) => z.day === k + 1);
+      // (2026-11-29, the user: "if a day is completed but not perfect, indicate that by keeping the level white") yellow is a
+      // perfect day (its lost thing found); a day cleared with a miss stays white, a gold ring round it
+      const st = c.cleared ? (c.perfect ? "done" : "done part") : k === here && c.open ? "here" : c.open ? "open" : "shut";
+      const sel = P.stop != null ? P.stop === k + 1 : k === here;
+      return `<g class="mp-stop ${st}${sel ? " sel" : ""}" data-pl-stop="${k + 1}" tabindex="${c.open ? 0 : -1}" role="button" aria-label="Day ${k + 1}, ${H(c.title)}${c.cleared ? ", cleared" : c.open ? "" : ", opens later"}" transform="translate(${x} ${y})"><title>Dec ${k + 1} · ${H(c.title)}</title>${st === "here" && !o.mini ? `<circle class="mp-pulse" r="30"/>` : ""}<circle class="mp-dot" r="${st === "here" ? 22 : 19}"/><text y="5">${k + 1}</text>${c.item ? `<g transform="translate(17 -17)">${GIFT((v.found || []).includes(c.item))}</g>` : ""}${chal ? chBadge(chal) : ""}${st === "here" ? `<g transform="translate(0 -40)">${SLEIGH}</g>` : ""}</g>`;
+    }).join("");
+    const end = L.pts[L.pts.length - 1], start = L.pts[0];
+    const ex = end[0] + (end[0] > L.W / 2 ? 62 : -62);
+    return `<div class="pl-map${o.mini ? " mini" : ""}"><svg class="mp-svg" viewBox="0 0 ${L.W} ${L.H}" role="group" aria-label="Santa's route, ${v.chapters.length} stops">
+      <defs><linearGradient id="mp-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#081427"/><stop offset="0.7" stop-color="#14305a"/><stop offset="1" stop-color="#1f4a7a"/></linearGradient>
+        <radialGradient id="mp-moon"><stop offset="0.6" stop-color="#fff7d6"/><stop offset="1" stop-color="#fff7d6" stop-opacity="0"/></radialGradient></defs>
+      <rect width="${L.W}" height="${L.H}" rx="16" fill="url(#mp-sky)"/>${stars}
+      <circle cx="${L.W - 56}" cy="44" r="34" fill="url(#mp-moon)" opacity="0.35"/><circle cx="${L.W - 56}" cy="44" r="18" fill="#fff7d6"/>
+      <path class="mp-hill" d="M0 ${L.H - 40} Q ${L.W * 0.2} ${L.H - 76} ${L.W * 0.42} ${L.H - 46} T ${L.W} ${L.H - 52} V ${L.H} H 0z"/>
+      ${trees.join("")}
+      <g class="mp-pole" transform="translate(${narrow ? start[0] - 30 : start[0] - 74} ${narrow ? start[1] - 46 : start[1]})"><rect x="-4" y="-30" width="8" height="44" rx="3" fill="#f2f8fc"/><path d="M-4-24 4-30M-4-14 4-20M-4-4 4-10M-4 6 4 0" stroke="#e23d48" stroke-width="3"/><circle cy="-34" r="6" fill="#f6c945"/><text class="mp-lab" ${narrow ? 'x="14" y="-14" style="text-anchor:start"' : 'y="32"'}>North Pole</text></g>
+      <g class="mp-home" transform="translate(${narrow ? end[0] : ex} ${narrow ? end[1] + 54 : end[1]})"><path d="M-20 14V-6L0-22 20-6v20z" fill="#7a3b2a"/><path d="M-24-4 0-26 24-4" fill="none" stroke="#f2f8fc" stroke-width="5" stroke-linecap="round"/><rect x="-7" y="0" width="10" height="9" fill="#ffd56b"/><rect x="8" y="-22" width="6" height="10" fill="#5a2a1d"/><text class="mp-lab" ${narrow ? 'x="30" y="8" style="text-anchor:start"' : 'y="34"'}>Christmas Eve</text></g>
+      <path class="mp-trail" d="${trail(L, L.pts.length)}"/><path class="mp-trail-dash" d="${trail(L, L.pts.length)}"/>
+      ${lastDone ? `<path class="mp-trail-done" d="${trail(L, Math.min(L.pts.length, lastDone + 1))}"/>` : ""}
+      ${stops}${flakes}</svg>${o.mini ? "" : `<div class="pl-stopcard" id="pl-stopcard"></div>`}</div>`;
+  }
+  // the next open mission: the first day that's open and not cleared yet (else the last open one); the map selects it
+  // unless the player picked another stop on it (the user: "make it auto select to the next open mission")
+  function nextOpen(v) {
+    const cs = v.chapters || []; const k = cs.findIndex((c) => c.open && !c.cleared);
+    if (k >= 0) return k;
+    let last = 0; cs.forEach((c, i) => { if (c.open) last = i; }); return last;
+  }
+  function paintStop(el, v) {
+    const pane = el.querySelector("#pl-stopcard"); if (!pane || !v) return;
+    const lastDone = v.chapters.reduce((a, c, i) => (c.cleared ? i + 1 : a), 0);
+    const n = P.stop || nextOpen(v) + 1, c = v.chapters[n - 1]; if (!c) return;
+    if (c.open) npAhead(n);   // (the engine and this day's story, ahead of a click on Play)
+    el.querySelectorAll(".mp-stop").forEach((g) => g.classList.toggle("sel", Number(g.dataset.plStop) === n));
+    pane.style.setProperty("--c", rootColor(c.root));
+    const ch = chFor(n);
+    // (15.169) a day is played in 3D only (the user: no just-read-the-text way, on phones too), and its bonus round once
+    const of = c.total || 5;
+    pane.innerHTML = `<div class="pl-stoprow"><span class="pl-stop-day num">Dec ${n}</span><span class="pl-grow"><b>${H(c.title)}</b></span>` +
+      (c.open ? `${c.bonus === "open" && c.best ? `<button type="button" class="btn btn-sm" data-pl-bonus="${n}">${icx("gift", 14)}Bonus round</button>` : ""}<button type="button" class="btn ${c.cleared ? "" : "btn-primary"} btn-sm" data-pl-3dday="${n}">${ic("play", 14)}${c.cleared ? "Play again" : "Play"}</button>` : `<span class="pl-sub">${ic("lock", 12)} Opens Dec ${n}</span>`) + `</div>` +
+      (ch ? `<div class="pl-stoprow ch ${ch.kind}${ch.done ? " done" : ""}"><span class="pl-chic" aria-hidden="true"><svg viewBox="-12 -12 24 24" width="26" height="26">${chBadge({ ...ch, open: true }).replace(/transform="[^"]*"/, "")}</svg></span><span class="pl-grow"><b>${H(chTitle(ch))}</b><span class="pl-sub">${H(chSub(ch))}</span></span>${ch.open ? `<button type="button" class="btn btn-sm${ch.done ? "" : " btn-primary"}" data-pl-chal="${H(ch.id)}">${ch.done ? "Look" : ch.kind === "find" ? "Hint" : ch.kind === "puzzle" ? "Try the lock" : ch.answered ? "Go on" : "Play"}</button>` : ""}</div>` : "");
+    pane.querySelector("[data-pl-3dday]")?.addEventListener("click", () => open3D(n));
+    pane.querySelector("[data-pl-bonus]")?.addEventListener("click", () => go("quest", { questId: "xmas", chapterN: n, bonus: true }));
+    pane.querySelector("[data-pl-chal]")?.addEventListener("click", () => openChallenge(ch));
+  }
+  const LOST_IC = { compass: '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5 13 13l-4.5 2.5L11 11z"/>', reins: '<path d="M4 16c4-8 12-8 16 0"/><path d="M4 16l-1 4M20 16l1 4"/>', hat: '<path d="M4 18c2-7 6-12 12-13 2 4 3 8 3 13z"/><path d="M3 18h18"/><circle cx="16" cy="4" r="1.6"/>', list: '<path d="M7 3h10v18H7z"/><path d="M10 8h4M10 12h4M10 16h3"/>', bells: '<path d="M6 16c0-5 1.5-9 6-9s6 4 6 9H6z"/><path d="M10 19a2 2 0 0 0 4 0M12 4v3"/>', lantern: '<path d="M9 8h6l1 3v7l-1 2H9l-1-2v-7z"/><path d="M10 5h4M12 5v3"/>', key: '<circle cx="8" cy="12" r="4"/><path d="M12 12h9M18 12v3M21 12v2"/>', starmap: '<path d="M12 3l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.4 6.8 19.2l1-5.9L3.5 9.2l5.9-.8z"/>' };
+  const lostSvg = (id, s = 20) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${LOST_IC[id] || ""}</svg>`;
+  const SAFE_NAME = { holly: "the kitchen safe", myrrh: "the stable safe", carol: "the library safe", frost: "the sleigh shed safe" };
+  function lostRow(v) {
+    if (!v.lost) return "";
+    return `<div class="pl-lost">${v.lost.map((l) => { const got = (v.found || []).includes(l.id); const where = l.n ? "Hidden on day " + l.n + ". Clear it with 5 of 5." : "Locked in " + (SAFE_NAME[l.safe] || "a safe") + "."; return `<div class="pl-slot${got ? " got" : ""}" title="${got ? H(l.name) + ", found" : where}"><span class="pl-slot-ic">${got ? lostSvg(l.id) : l.safe ? SAFE_IC(16) : "?"}</span><span>${got ? H(l.name) : l.n ? "Day " + l.n : "Safe"}</span></div>`; }).join("")}</div>`;
+  }
+  function stampsHtml(v) {
+    return `<div class="pl-stamps">${v.chapters.map((c, i) => `<button type="button" class="pl-stamp${c.cleared ? " got" : ""}" style="--r:${[-2, 1.5, -1, 2, -1.5, 1][i % 6]}deg;--ink:${["#d03a3a", "#2f8f4e", "#2f6fd1", "#9a4fd0", "#d9822b", "#0f8f8f"][i % 6]}" data-pl-quest="passport" data-pl-ch="${i + 1}"><b>${H(c.country || c.title.split(/[,:]/)[0])}</b><span>${c.cleared ? "Stamped" : "Not yet"}</span></button>`).join("")}</div>`;
+  }
+
+  // ── Elves vs Reindeer: a tug of war (elves pulling from the left, reindeer from the right, the flag where the rope is) ──
+  const ELF = (s = 26) => `<svg class="pl-ico" width="${s}" height="${s}" viewBox="0 0 40 40" aria-hidden="true"><path d="M7 31C12 20 19 9 33 5c-3 8-2 17 0 26z" fill="var(--pl-elf)"/><rect x="5" y="29" width="30" height="6.5" rx="3.2" fill="var(--pl-snow)"/><circle cx="33.5" cy="5.5" r="3.6" fill="var(--pl-gold)"/></svg>`;
+  const DEER = (s = 26) => `<svg class="pl-ico" width="${s}" height="${s}" viewBox="0 0 40 40" fill="none" stroke="var(--pl-deer)" stroke-width="3.2" stroke-linecap="round" aria-hidden="true"><path d="M15 35C13 26 9 19 6 9M10 22 3.5 18.5M8 15.5 11.5 6.5"/><path d="M25 35c2-9 6-16 9-26M30 22l6.5-3.5M32 15.5 28.5 6.5"/></svg>`;
+  const sideIc = (s, n) => (s === "elves" ? ELF(n) : DEER(n));
+  // (a CSS animation replaces an SVG element's own transform attribute, so the figure is placed by an outer group and
+  // only the inner one sways; animating the placed group sent every figure to the left edge)
+  const elfFig = (x, d) => `<g transform="translate(${x} 0)"><g class="tw-pull" style="--d:${d}s"><path d="M-7 64l-6 16M5 64l4 16" stroke="#1b5e34" stroke-width="5" stroke-linecap="round"/><rect x="-10" y="36" width="20" height="30" rx="8" fill="#2f9e5a"/><path d="M-10 52h20" stroke="#f6c945" stroke-width="3"/><circle cy="27" r="9" fill="#f2c09a"/><path d="M-10 24c2-12 14-18 24-20-4 6-4 12-3 18z" fill="#3fbf6e"/><circle cx="14" cy="4" r="3" fill="#f6c945"/><path d="M8 46l16 0" stroke="#f2c09a" stroke-width="5" stroke-linecap="round"/></g></g>`;
+  // (one Rudolph, at the front; the others have plain noses)
+  const deerFig = (x, d, rudolph) => `<g transform="translate(${x} 0)"><g class="tw-pull r" style="--d:${d}s"><path d="M-12 62l-3 18M10 62l3 18M-4 64l-1 16M4 64l1 16" stroke="#6b3e1f" stroke-width="4" stroke-linecap="round"/><ellipse cx="0" cy="54" rx="18" ry="12" fill="#a8693a"/><path d="M-12 46c-4-8-6-14-8-20" stroke="#a8693a" stroke-width="8" stroke-linecap="round"/><path d="M-15 21c3-3 7-4 9-3-2 3-5 5-9 5z" fill="#8f5a30"/><path d="M-20 22c-1-7 4-14 10-17M-15 13c1-4 4-7 8-8M-12 8c0-3 1-5 3-6" stroke="#e8d3a8" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M-23 21c-3-6-3-12 0-17M-23.8 13c-3-2-6-2-8-1M-23.3 8c-2-2-3-4-3-6" stroke="#dcc497" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" fill="none"/><ellipse cx="-21" cy="24.5" rx="8" ry="6" fill="#b87a47"/><ellipse cx="-27" cy="26" rx="3.6" ry="3" fill="#c98f5c"/><circle cx="-18.5" cy="22.5" r="1.2" fill="#2a1a10"/><circle cx="-29.6" cy="25.6" r="${rudolph ? 2.7 : 2.2}" fill="${rudolph ? "#e23d48" : "#3a2214"}"/></g></g>`;
+  // (round 6; the user: "remake the rope in the elves vs reindeers, i dont like the flag in the center") a thick rope of
+  // twisted strands, and a red ribbon tied round it where the pull stands
+  // (the user: "make it 1 color and not that thick. the center can just be a red part, no flag or bow tie")
+  const ropeHtml = (d) => `<path class="tw-rope" d="${d}" fill="none"/>`;
+  const ribbon = (x, y, ang = 0) => `<g class="tw-knot" transform="translate(${x} ${y}) rotate(${ang.toFixed(1)})"><rect x="-12" y="-2.2" width="24" height="4.4" rx="2.2" fill="#e23d48"/></g>`;
+  function ropeScene(v) {
+    const tot = v.totals.elves + v.totals.reindeer, pct = tot ? v.totals.elves / tot : 0.5;
+    // the knot moves at most 140 of the 600 across, so a close contest still shows who's ahead
+    const kx = 300 + Math.max(-1, Math.min(1, (pct - 0.5) * 8)) * 140;
+    // (2026-11-29, the user: "can you put your side on the left") the Reindeer see it mirrored, their team on the left
+    const flip = v.side === "reindeer";
+    return `<svg class="tw-svg" viewBox="0 0 600 104" role="img" aria-label="Elves ${fmt(v.totals.elves)} points, Reindeer ${fmt(v.totals.reindeer)} points">${flip ? `<g transform="matrix(-1 0 0 1 600 0)">` : ""}
+      <path d="M0 92h600" stroke="var(--line-strong)" stroke-width="2"/><path d="M300 86v12" stroke="var(--muted)" stroke-width="2" stroke-dasharray="2 3"/>
+      <g class="tw-team" style="--shift:${(kx - 300) * 0.35}px">${elfFig(54, 0)}${elfFig(104, 0.15)}${elfFig(154, 0.3)}</g>
+      ${ropeHtml(`M60 46 Q ${(60 + kx) / 2} 52 ${kx} 48 T 540 46`)}
+      <g class="tw-team" style="--shift:${(kx - 300) * 0.35}px">${deerFig(452, 0.1, true)}${deerFig(502, 0.25)}${deerFig(552, 0.4)}</g>
+      ${ribbon(kx, 48, Math.atan2(-4, (kx - 60) / 2) * 180 / Math.PI)}${flip ? "</g>" : ""}</svg>`;
+  }
+  function cardTow(v, wide) {
+    const tot = v.totals.elves + v.totals.reindeer, pct = tot ? v.totals.elves / tot : 0.5, lean = Math.max(-1, Math.min(1, (pct - 0.5) * 8));
+    const W = wide ? 1000 : 400, mid = W / 2, kx = mid + lean * (wide ? 70 : 38), y = 34, ry = 80;
+    const E = wide ? [290, 345, 400] : [40, 84, 128], D = wide ? [600, 655, 710] : [268, 312, 356];
+    const r0 = E[0] - 20, r1 = D[2] + 22;
+    // (only the teams and the rope take a click: the picture is as wide as the card, and clicks in its empty sides opened it)
+    const flip = v.side === "reindeer";   // (your side on the left: ropeScene)
+    return `<svg class="tw-svg ${wide ? "tw-wide" : "tw-narrow"}" viewBox="0 0 ${W} 120" aria-hidden="true">${flip ? `<g transform="matrix(-1 0 0 1 ${W} 0)">` : ""}
+      <rect class="tw-hit" x="${r0 - 16}" y="28" width="${r1 - r0 + 32}" height="90" rx="14" fill="transparent"/>
+      <g class="tw-team" style="--shift:${(kx - mid) * 0.35}px"><g transform="translate(0 ${y})">${E.map((x, i) => elfFig(x, i * 0.15)).join("")}</g></g>
+      ${ropeHtml(`M${r0} ${ry} Q ${(r0 + kx) / 2} ${ry + 6} ${kx} ${ry + 2} T ${r1} ${ry}`)}
+      <g class="tw-team" style="--shift:${(kx - mid) * 0.35}px"><g transform="translate(0 ${y})">${D.map((x, i) => deerFig(x, 0.1 + i * 0.15, i === 0)).join("")}</g></g>
+      ${ribbon(kx, ry + 2, Math.atan2(-4, (kx - r0) / 2) * 180 / Math.PI)}${flip ? "</g>" : ""}</svg>`;
+  }
+  function evrHtml(v, home) {
+    const mineName = v.side === "elves" ? "Elves" : "Reindeer";
+    const sub = v.over ? "The rope has stopped." : `You're on the ${mineName}, ${H(v.squad.name)} squad (${H(v.squad.home)})`;
+    // (your side on the left, as in the picture)
+    const sideBox = (k, right) => k === "elves" ? (right ? `<span class="pl-rope-side r"><span class="num">${fmt(v.totals.elves)}</span><b>Elves</b>${ELF(20)}</span>` : `<span class="pl-rope-side">${ELF(20)}<b>Elves</b><span class="num">${fmt(v.totals.elves)}</span></span>`)
+      : (right ? `<span class="pl-rope-side r"><span class="num">${fmt(v.totals.reindeer)}</span><b>Reindeer</b>${DEER(20)}</span>` : `<span class="pl-rope-side">${DEER(20)}<b>Reindeer</b><span class="num">${fmt(v.totals.reindeer)}</span></span>`);
+    const L = v.side === "reindeer" ? "reindeer" : "elves", R = L === "elves" ? "reindeer" : "elves", todayOf = (k) => `${k === "elves" ? ELF(12) : DEER(12)} +${fmt(v.today[k])}`;
+    const tally = `<div class="pl-rope-row">${sideBox(L, false)}<span class="pl-sp"></span>${v.started ? `<span class="pl-sub">Today ${todayOf(L)} · ${todayOf(R)}</span><span class="pl-sp"></span>` : `<span class="pl-sub">Starts Dec 1</span><span class="pl-sp"></span>`}${sideBox(R, true)}</div>`;
+    const how = "Presents count for your side once Santa's Mailroom ships them. Letters, chapters, weekly quests and days played count too. Your squad's home counts double. Bots join whichever side is behind.";
+    if (home) return `<div class="pl-evr-home"><div class="pl-head"><div><h2 id="h-evr">Elves vs Reindeer ${tip(how)}</h2><p class="pl-sub">${sub}</p></div><button type="button" class="btn btn-sm" data-pl-evrpage>${ic("flag", 14)}Open</button></div>${ropeScene(v)}${tally}</div>`;
+    const res = v.result ? `<div class="pl-banner ${v.result.winner || ""}">${v.result.winner ? sideIc(v.result.winner, 40) : ""}<div><div class="pl-bigh">${v.result.winner ? "The " + (v.result.winner === "elves" ? "Elves" : "Reindeer") + " Won Christmas 2026" : "A Tie for Christmas 2026"}</div><div class="pl-sub">${fmt(v.result.elves)} to ${fmt(v.result.reindeer)} points${v.result.topSquad ? " · top squad " + H(v.result.topSquad.name) : ""}${v.result.mvp ? " · most points " + H(v.result.mvp.displayName) + ", " + fmt(v.result.mvpN) : ""}</div></div></div>` : "";
+    const m = v.mine || {};
+    // (round 6; the user: "no need to show this under points. X your points doesnt make sense either") just the points, whose
+    const mine = `<div class="tw-mine"><div class="tw-pts"><b class="num">${fmt(m.points)}</b><span class="pl-sub">Your points for the ${mineName}</span></div>
+      <div class="tw-sack">${SACK(44, m.sack)}<span><b class="num">${fmt(m.sack)}</b> ${m.sack === 1 ? "present" : "presents"} waiting to ship</span><button type="button" class="btn btn-sm${m.sack ? " btn-primary" : ""}" data-pl-mail>${ic("mail", 14)}Ship them</button></div></div>`;
+    const wait = Math.max(0, (v.squadNext || 0) - Date.now());
+    // (15.169) each squad a row of four columns (name, home, points, the button or "Yours"), lined up row to row
+    const squads = `<div class="pl-squads">${v.squads.map((s) => `<div class="pl-sq${s.mine ? " me" : ""}"><span class="pl-sq-name">${sideIc(v.side, 16)}<b>${H(s.name)}</b></span><span class="pl-chip pl-sq-home">${H(s.home)}</span><span class="num pl-sq-n">${fmt(s.points)}</span><span class="pl-sq-act">${s.mine ? '<span class="pl-sq-mine">Yours</span>' : v.over ? "" : `<button type="button" class="btn btn-sm" data-pl-squad="${s.i}"${wait ? ` disabled title="You can change squads again ${H(waitText(wait))}"` : ""}>Join</button>`}</span></div>`).join("")}</div>${wait && !v.over ? `<p class="pl-fine">${ic("clock", 12)}You changed squads recently. You can change again ${H(waitText(wait))}.</p>` : ""}`;
+    return `${head("Elves vs Reindeer " + tip(how), sub)}${res}${ropeScene(v)}${tally}${mine}
+      <h3 class="pl-h3">${v.side === "elves" ? "Elf Workshops" : "Reindeer Squads"} ${tip("Your squad's home category counts double. You can change squads, but then you have to wait a day before changing again. Your side never changes.")}</h3>${squads}`;
+  }
+  // Elves vs Reindeer's own page: the rope, your points and sack, the squads (weekly fronts removed 2026-11-29)
+  async function renderEvr() {
+    const el = box();
+    if (el.dataset.plq !== "evr") { el.innerHTML = `${tabsHtml("evr")}<div class="pl-page">${plSkel(3)}</div>`; wireTabs(el); }
+    const my = ++RSEQ;
+    let v; try { v = await api("evr"); } catch (e) { v = { error: errText(e) }; }
+    if (my !== RSEQ) return;
+    if (!v || v.error) { el.innerHTML = `<div class="pl-page"><p class="pl-err">${H((v && v.error) || "Couldn't load this.")}</p><button type="button" class="btn" data-pl-go="quest">Back to games</button></div>`; wireCommon(el); return; }
+    setTitle("Games");
+    el.innerHTML = `${tabsHtml("evr")}<div class="pl-page pl-evrpage">${card("pl-evr", evrHtml(v, false))}</div>`;
+    el.dataset.plq = "evr";
+    wireTabs(el); wireCommon(el); wireEvr(el, v);
+  }
+  const waitText = (ms) => { const h = Math.ceil(ms / 36e5); return h <= 1 ? "in under an hour" : h < 24 ? "in " + h + " hours" : "tomorrow"; };
+  function wireEvr(el, v) {
+    if (!v) return;
+    el.querySelectorAll("[data-pl-squad]").forEach((b) => b.onclick = () => {
+      const s = v.squads.find((x) => x.i === Number(b.dataset.plSquad)); if (!s) return;
+      confirmDialog(`Join the ${s.name} squad?`, async () => {
+        let r = null; try { r = await post("squad", { squad: s.i }); } catch (e) { r = { error: errText(e) }; }
+        if (r && r.error) { confirmDialog(r.error, () => {}, { yes: "OK", noCancel: true }); return; }
+        P.evr = null; render();
+      }, { yes: "Join", detail: "You won't be able to change squads again for a day. Your side stays the same.", title: "Change squad" });
+    });
+  }
+
+  // ── (15.169) Santa's Quest in 3D: the North Pole village (northpole.js, loaded the first time) for one day ──
+  // (15.169) the 3D engine by its version (QB_BOOT.npV: kept for good by the browser), loaded ahead while the quest map
+  // is up, with the day on show, so Play opens at once
+  let npMod = null;
+  let npReady = false;
+  const npImport = () => npMod || (npMod = import("./northpole.js" + (window.QB_BOOT && window.QB_BOOT.npV ? "?v=" + window.QB_BOOT.npV : "")).then((m) => { npReady = true; return m; }, (e) => { npMod = null; throw e; }));
+  const npFonts = () => { try { document.fonts.load("800 30px Nunito"); document.fonts.load("900 30px Nunito"); } catch (e) {} };   // (the 3D's own font, which the site doesn't use)
+  function npAhead(n) {
+    const go = () => { npImport().catch(() => {}); npFonts(); if (n) api("chapter?quest=xmas&n=" + n + "&tz=" + tzMin()).catch(() => {}); };
+    try { (window.requestIdleCallback || ((f) => setTimeout(f, 400)))(go, { timeout: 1500 }); } catch (e) { setTimeout(go, 400); }
+  }
+  async function open3D(n, o = {}) {
+    const v = P.quest; if (!v || !v.chapters) return;
+    const lastDone = v.chapters.reduce((a, c, i) => (c.cleared ? i + 1 : a), 0);
+    n = Math.max(1, Math.min(v.chapters.length, Number(n) || nextOpen(v) + 1));
+    const meta = v.chapters[n - 1];
+    if (!meta || !meta.open) { P.in3d = false; confirmDialog("Dec " + n + " opens on Dec " + n + ".", () => {}, { yes: "OK", noCancel: true }); return; }
+    let c, mod;
+    // the engine still on its way (a first visit, clicked at once): the day's card shows at once, the 3D comes in behind it
+    let wait = null;
+    {   // (always: it's the same card the 3D opens with, so it never flashes; the 3D fades in behind it)
+      wait = document.createElement("div"); wait.className = "np-root np-wait"; wait.setAttribute("aria-busy", "true");
+      wait.innerHTML = `<div class="np-panel center"><div class="np-card np-fixed np-intro"><div class="np-scroll"><div class="np-eyebrow">Dec ${n}</div><h2>${H(meta.title || "")}</h2><p class="np-story">${skb("100%")}${skb("94%")}${skb("72%")}</p></div><div class="np-foot"><button type="button" class="np-btn green wide" disabled>Let's go</button></div></div></div>`;
+      document.body.appendChild(wait);
+    }
+    const unwait = () => { if (wait) { const w = wait; wait = null; setTimeout(() => w.remove(), 400); } };
+    try { [c, mod] = await Promise.all([api("chapter?quest=xmas&n=" + n + "&tz=" + tzMin()), npImport()]); } catch (e) { c = { error: errText(e) }; }
+    if (!c || c.error || !mod) unwait();
+    if (!c || c.error || !mod) { P.in3d = false; confirmDialog((c && c.error) || "The North Pole couldn't load. Try again in a moment.", () => {}, { yes: "OK", noCancel: true }); return; }
+    const chal = null;   // (round 7: Santa's Quest has no gingerbread men or safes)
+    P.in3d = true; P.stop = null;   // (back on the map, the next open mission is selected)
+    P.np = await mod.openNorthPole({
+      chapter: c, challenge: chal && chal.open ? chal : null,
+      sound: (ok) => { try { (ok ? Sound.correct : Sound.incorrect)(); } catch (e) {} },
+      onResult: async (right, total) => { const r = await post("chapter", { quest: "xmas", n, right, total }); P.me = null; return r; },
+      // the bonus round after the day: once, for presents and XP (posted on the chapter route as quest "xmas:bonus")
+      // the bonus round is a page of its own (the user: a custom tossups page, not a box)
+      onBonusPage: (k) => { P.in3d = false; P.np = null; go("quest", { questId: "xmas", chapterN: k, bonus: true }); try { qbWebPathSync(); } catch (e) {} },
+      // a challenge opens in its own window over the village; the village waits until it's closed
+      onChallenge: (ch) => new Promise((res) => { openChallenge(ch); const iv = setInterval(() => { if (!document.querySelector("#pl-crew, #pl-safe, #pl-trivia")) { clearInterval(iv); HUNT.at = 0; huntLoad(true).then(() => res(chFor(n)), () => res(null)); } }, 300); }),
+      onDay: (k) => { setTimeout(() => open3D(k), 280); },
+      onExit: () => { P.in3d = false; P.np = null; if (document.querySelector("#games-screen.active") && P.view === "quest") renderQuest(); },
+    });
+    unwait();
+  }
+
+  // ── a day's bonus round (round 6: on the site's own reader, below). This page shows only while the day loads, and
+  // afterwards "You've played this one": once only, a present for each right answer and two more for all of them ──
+  async function renderBonus(n) {
+    const el = box(); setTitle("Bonus Round");
+    if (el.dataset.plq !== "bonus" + n) el.innerHTML = `<div class="pl-page bq-page">${plSkel(2)}</div>`;
+    // (once only: what the server says now, never a kept copy from before the round was played)
+    const path = "chapter?quest=xmas&n=" + n + "&tz=" + tzMin();
+    const my = ++RSEQ;
+    let c; try { c = await API.get("/api/play/" + path); vcSet(path, c); } catch (e) { try { c = await api(path); } catch (e2) { c = { error: errText(e) }; } }
+    if (my !== RSEQ) return;
+    if (!c || c.error || !c.bonus) { el.innerHTML = `<div class="pl-page"><p class="pl-err">${H((c && c.error) || "This day has no bonus round.")}</p><button type="button" class="btn" data-pl-quest="xmas">Back to the map</button></div>`; wireCommon(el); return; }
+    el.dataset.plq = "bonus" + n;
+    const head = `<div class="pl-crumbs"><button type="button" class="btn btn-ghost btn-sm" data-pl-quest="xmas">${ic("left", 14)}Santa's Quest</button></div>
+      <header class="bq-head"><div><div class="bq-k">Dec ${n} · ${H(c.title)}</div><h2>Bonus Round</h2><p class="pl-sub">One time only, on today's story. Every right answer puts a present in your sack, and all of them right adds two more.</p></div><div class="bq-score"><b class="num" id="bq-right">0</b><span>right of ${c.bonusDone ? c.bonusDone.max : c.bonusTotal || (c.bonus.tossups || []).length}</span></div></header>`;
+    if (c.bonusDone) {
+      el.innerHTML = `<div class="pl-page bq-page">${head}<section class="hcard bq-card bq-end"><span class="bq-gift" aria-hidden="true">${icx("gift", 40)}</span><h3>You've Played This One</h3><p class="pl-sub">${c.bonusDone.right} of ${c.bonusDone.max} right, ${c.bonusDone.gifts} ${c.bonusDone.gifts === 1 ? "present" : "presents"} for your sack.</p><button type="button" class="btn btn-primary" data-pl-quest="xmas">Back to the map</button></section></div>`;
+      el.querySelector("#bq-right").textContent = c.bonusDone.right; wireCommon(el); return;
+    }
+    return playBonus(n, c);
+  }
+  // (round 6) the bonus round plays on the site's own reader, as Trials and the lessons' quizzes do (the user: "just use
+  // the same thing you use for trials, quizzes, and other tossups. exact copy but for the topic"): the day's tossups, read
+  // word by word, buzzed and judged there; a right answer is what counts, every one is read, and the score goes in once
+  function playBonus(n, c) {
+    const tus = (c.bonus.tossups || []).map((t, i) => ({ ...t, id: t.id || c.id + "-b" + (i + 1), root: t.root || c.root }));
+    if (!tus.length) return;
+    const ids = addCustom(tus, { title: c.title, set: "Santa's Quest" }), hue = rootColor(c.root);
+    const lq = {
+      pack: "xmas-bonus-" + n, title: c.title, label: "Bonus Round", hue, len: ids.length, path: "/games/quest/xmas/" + n + "/bonus", countRight: true,
+      pick: () => ids.slice(),
+      result: (t, passed, why) => bonusResult(t, why, { n, c, total: ids.length }),
+      missed: () => [], open: () => {}, again: () => playBonus(n, c), back: () => { goTo("games"); go("quest", { questId: "xmas", chapterN: null }); },
+    };
+    if (typeof startLessonQuiz === "function") startLessonQuiz(lq);
+  }
+  async function bonusResult(t, why, o) {
+    document.getElementById("trial-done")?.remove();
+    const right = (t.res || []).filter((x) => x === "p").length, all = (t.res || []).length >= o.total;
+    let r = t._playR || null;
+    if (!r && why !== "left" && all) { try { r = await post("chapter", { quest: "xmas:bonus", n: o.n, right, total: o.total }); } catch (e) { r = { error: errText(e) }; } t._playR = r; if (r && r.xp) P.me = null; }
+    const el = document.createElement("div");
+    el.id = "trial-done"; el.className = "qb-overlay review-ovl ach-ovl";
+    el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-labelledby", "td-h");
+    const gifts = r && r.gifts != null ? r.gifts : null, perfect = right === o.total;
+    el.innerHTML = `<div class="settings-modal tp-modal td-modal pl-res" tabindex="-1" style="--hue:${rootColor(o.c.root)}"><div class="achd-body td-body">
+        <span class="td-medal${right ? " on" : ""}">${icx("gift", 40)}</span>
+        <h2 id="td-h">${why === "left" ? "Bonus Round Left" : perfect ? "All of Them!" : "Bonus Round Done"}</h2>
+        <p class="td-name">${H(o.c.title)}</p>
+        <p class="td-xp num">${right} of ${o.total} right${r && r.xp ? " · +" + fmt(r.xp) + " XP" : ""}</p>
+        <p class="td-why">${why === "left" ? "Nothing's counted until all " + o.total + " are read. Come back for it." : r && r.already ? "You've played this one already." : gifts != null ? `${gifts} ${gifts === 1 ? "present" : "presents"} for your sack. Ship them from Santa's Mailroom.` : r && r.error ? H(r.error) : ""}</p>
+      </div><div class="modal-foot"><button type="button" class="btn" id="td-close">Close</button><span class="spacer"></span><button type="button" class="btn btn-primary" id="pl-map">${ic("left", 14)}Map</button></div></div>`;
+    const close = () => { document.removeEventListener("keydown", onKey, true); animateRemove(el); try { paintTrialBar(); } catch (e) {} };
+    const finish = () => { close(); try { trialDismiss(); } catch (e) {} };
+    const onKey = (e) => { if (e.key === "Tab") return; e.stopPropagation(); if (e.key === "Escape") { e.preventDefault(); close(); } else if (e.key === "Enter") { e.preventDefault(); el.querySelector("#pl-map")?.click(); } };
+    document.addEventListener("keydown", onKey, true);
+    document.body.appendChild(el);
+    el.querySelector("#td-close").onclick = close;
+    el.querySelector("#pl-map").onclick = () => { finish(); goTo("games"); P.stop = null; go("quest", { questId: "xmas", chapterN: null }); };
+    if (right && !t._sounded && why !== "left") { t._sounded = true; try { (perfect ? Sound.jingle : Sound.achievement)(); } catch (e) {} }
+    setTimeout(() => el.querySelector("#pl-map")?.focus({ preventScroll: true }), 50);
+  }
+
+  // ── a quest's page: for Santa's Quest the map alone, with the hunt and the safes under it ──
+  async function renderQuest() {
+    const el = box();
+    // (15.169) brought up to date in place (after a challenge, say): the page stays as it is, scrolled where it was, while
+    // the new one loads (blanking it to "Loading" looked like the page reloading)
+    const soft = el.dataset.plq === P.questId && !!el.querySelector(".pl-qcol");
+    let sc = null; for (let e = el; e && e !== document.body; e = e.parentElement) if (e.scrollHeight > e.clientHeight && /auto|scroll/.test(getComputedStyle(e).overflowY)) { sc = e; break; }
+    const keepY = sc ? sc.scrollTop : 0;
+    el.dataset.plq = "";
+    const tabK = P.questId === "xmas" ? "quest" : P.questId === "passport" ? "passport" : "";
+    if (!soft) { el.innerHTML = `${tabK ? tabsHtml(tabK) : ""}<div class="pl-page">${plSkel(2)}</div>`; wireTabs(el); }
+    const xm = P.questId === "xmas";
+    let v, hv = null;
+    const my = ++RSEQ;
+    try { v = await api("quest?id=" + encodeURIComponent(P.questId) + "&tz=" + tzMin()); } catch (e) { v = { error: errText(e) }; }   // (round 7: no gingerbread men or safes, so no challenges to fetch)
+    if (my !== RSEQ) return;
+    if (v.error) { el.innerHTML = `<div class="pl-page"><p class="pl-err">${H(v.error)}</p><button type="button" class="btn" data-pl-go="quest">Back to games</button></div>`; wireCommon(el); return; }
+    setTitle(tabK ? "Games" : v.name);
+    P.quest = v;
+    const crumbs = tabK ? "" : `<div class="pl-crumbs"><button type="button" class="btn btn-ghost btn-sm" data-pl-go="quest">${ic("left", 14)}Games</button></div>`;
+    let inner;
+    P.challenges = [];
+    if (xm) inner = card("pl-questmap", head(H(v.name), "", "") + (v.intro ? `<p class="pl-story">${H(v.intro)}</p>` : "") + mapHtml(v) + lostRow(v));
+    else if (P.questId === "passport") inner = card("pl-questmap", head(H(v.name), `${v.cleared} of ${v.chapters.length} stamps`) + (v.intro ? `<p class="pl-story">${H(v.intro)}</p>` : "") + stampsHtml(v));
+    else {
+      const list = v.chapters.map((c) => `<button type="button" class="pl-chapter${c.cleared ? " done" : ""}${c.open ? "" : " shut"}" data-pl-ch="${c.n}" ${c.open ? "" : "disabled"}><span class="pl-ch-n num">${c.n}</span><span class="pl-dot" style="--c:${rootColor(c.root)}"></span><span class="pl-grow">${H(c.title)}</span>${c.cleared ? `<span class="pl-ch-ok">${ic("check", 14)}${c.perfect ? " 5 of 5" : " " + c.best + " of 5"}</span>` : c.open ? `<span class="pl-sub">Play</span>` : `<span class="pl-sub">${ic("lock", 12)}</span>`}</button>`).join("");
+      inner = card("pl-questmap", head(H(v.name), `${v.cleared} of ${v.chapters.length} cleared`) + (v.intro ? `<p class="pl-story">${H(v.intro)}</p>` : "") + `<div class="pl-chlist">${list}</div>`);
+    }
+    el.innerHTML = `${tabK ? tabsHtml(tabK) : ""}<div class="pl-page">${crumbs}<div class="pl-qcol">${inner}</div></div>`;
+    el.dataset.plq = P.questId;
+    if (soft && sc) sc.scrollTop = keepY;
+    wireTabs(el); wireCommon(el);
+    if (xm) { paintStop(el, v); wireMap(el, v); }   // (the day's card has the Play button: no second one in the head)
+    huntScanSoon();
+  }
+  function wireMap(el, v) {
+    el.querySelectorAll(".pl-map:not(.mini) .mp-stop").forEach((g) => {
+      const n = Number(g.dataset.plStop), c = v.chapters[n - 1];
+      if (!c || !c.open) return;   // (2026-11-30: a day still to come can't be clicked; testers get every day open)
+      const pick = () => { P.stop = n; paintStop(el, v); };
+      g.addEventListener("click", pick);
+      g.addEventListener("dblclick", () => { if (c && c.open) go("quest", { questId: "xmas", chapterN: n }); });
+      g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (P.stop === n && c && c.open) go("quest", { questId: "xmas", chapterN: n }); else pick(); } });
+    });
+  }
+  async function renderChapter() {
+    if (P.questId === "xmas" && P.bonus) return renderBonus(P.chapterN);
+    if (P.questId === "xmas") { const n = P.chapterN; P.chapterN = null; const s0 = RSEQ; await renderQuest(); if (RSEQ === s0 + 1) open3D(n); return; }
+    const el = box();
+    el.innerHTML = `<div class="pl-page">${plSkel(3)}</div>`;
+    const my = ++RSEQ;
+    let c; try { c = await api("chapter?quest=" + encodeURIComponent(P.questId) + "&n=" + P.chapterN + "&tz=" + tzMin()); } catch (e) { c = { error: errText(e) }; }
+    if (my !== RSEQ) return;
+    if (c.error) { el.innerHTML = `<div class="pl-page"><p class="pl-err">${H(c.error)}</p><button type="button" class="btn" data-pl-quest="${H(P.questId)}">Back to the map</button></div>`; wireCommon(el); return; }
+    P.chapter = c;
+    if (c.lesson && c.quiz) return renderStop(c);   // (15.169) a passport stop: its lesson and its stamp quiz
+    setTitle(c.questName);
+    const label = P.questId === "xmas" ? "Day " + c.n : P.questId === "passport" ? "Stamp " + c.n : "Chapter " + c.n;
+    el.innerHTML = `<div class="pl-page pl-chpage" style="--hue:${rootColor(c.root)}"><div class="pl-crumbs"><button type="button" class="btn btn-ghost btn-sm" data-pl-quest="${H(P.questId)}">${ic("left", 14)}${H(c.questName)}</button></div>
+      <article class="hcard pl-card pl-chcard">
+        <div class="pl-sub">${label} of ${c.of}${c.cleared ? " · cleared" + (c.perfect ? " with 5 of 5" : ", best " + c.best + " of 5") : ""}</div>
+        <h2 class="pl-chtitle">${H(c.title)}</h2>
+        <p class="pl-story">${H(c.story)}</p>
+        <div class="pl-read">${c.read}</div>
+        ${c.item ? `<p class="pl-fine pl-itemhint">${lostSvg(c.item)} Something Santa lost is hidden in this chapter. Get all 5 right to find it.</p>` : ""}
+        <div class="pl-row pl-chfoot"><span class="pl-sub">5 tossups on what you just read. 3 right clears it.</span><span class="pl-sp"></span><button type="button" class="btn btn-primary" id="pl-ch-go">${ic("play", 14)}Play the 5 tossups</button></div>
+      </article></div>`;
+    wireCommon(el);
+    el.querySelector("#pl-ch-go").onclick = () => playChapter(c);
+  }
+  // ── (15.169) a passport stop: a lesson about Christmas in one country, a quick check after each part, then the
+  // stamp quiz in the page (five multiple choice questions, four tossups read word by word, two three-part bonuses) ──
+  const judgeIt = (said, a, alts, previous) => { try { return window.QBAnswerChecker.evaluateAnswer(said, a, strip(a).replace(/\s+/g, " ").trim(), 10, { hidden: { accept: (alts || []).map(String), prompt: [], antiprompt: [], reject: [] }, ...(previous ? { previous } : {}) }).status; } catch (e) { return "reject"; } };
+  const mcqHtml = (m, cls) => `<div class="pp-mcq ${cls || ""}" data-r="${Number(m.r)}"><p class="pp-q">${H(m.p)}</p><div class="pp-opts">${m.o.map((x, k) => `<button type="button" class="pp-opt" data-k="${k}"><span class="pp-key num" aria-hidden="true">${k + 1}</span><span>${H(x)}</span></button>`).join("")}</div><p class="pp-why" hidden></p></div>`;
+  // answer a multiple choice question: mark it, say why; → right
+  function pickMcq(box, m, k) {
+    if (box.classList.contains("done")) return null;
+    const ok = k === Number(m.r);
+    box.classList.add("done", ok ? "ok" : "no");
+    box.querySelectorAll(".pp-opt").forEach((b) => { const i = Number(b.dataset.k); b.disabled = true; if (i === Number(m.r)) b.classList.add("right"); else if (i === k) b.classList.add("wrong"); });
+    const w = box.querySelector(".pp-why"); w.hidden = false; w.innerHTML = `<b>${ok ? "Right." : "Not quite."}</b> ${H(m.why)}`;
+    try { (ok ? Sound.correct : Sound.incorrect)?.(); } catch (e) {}
+    return ok;
+  }
+  // each stop's ink, like a real passport's stamps
+  const INKS = ["#d03a3a", "#2f8f4e", "#2f6fd1", "#9a4fd0", "#d9822b", "#0f8f8f"];
+  const inkOf = (c) => INKS[(Number(c.n) - 1) % INKS.length];
+  function renderStop(c) {
+    const el = box(), L = c.lesson;
+    setTitle(c.questName);
+    el.innerHTML = `<div class="pl-page pp-page" style="--hue:${inkOf(c)}"><div class="pl-crumbs"><button type="button" class="btn btn-ghost btn-sm" data-pl-quest="passport">${ic("left", 14)}${H(c.questName)}</button></div>
+      <header class="pp-hero"><div class="pp-hero-t"><div class="pp-k">Stop ${c.n} of ${c.of} · ${H(c.country)}</div><h2>${H(c.title)}</h2><p>${H(c.blurb || "")}</p></div>
+        <div class="pp-stamp${c.cleared ? " got" : ""}" role="img" aria-label="${c.cleared ? H(c.country) + " stamped" : "Not stamped yet"}"><span>${H(c.country)}</span><b>${c.cleared ? "Stamped" : "Stamp here"}</b><i>${c.cleared ? "2026" : ""}</i></div></header>
+      <div class="pp-grid"><article class="pp-lesson"><p class="pp-intro">${L.intro}</p>
+        ${L.chapters.map((x, i) => `<section class="pp-ch" id="pp-ch${i + 1}"><div class="pp-chh"><span class="pp-chn num" aria-hidden="true">${i + 1}</span><div><h3>${H(x.title)}</h3><p class="pp-dek">${H(x.dek)}</p></div></div><div class="pp-text">${x.html}</div>${x.check ? `<div class="pp-check"><div class="pp-check-k">Quick check</div>${mcqHtml(x.check)}</div>` : ""}</section>`).join("")}
+      </article>
+      <aside class="pp-side"><div class="pp-side-k">In this stop</div><ol class="pp-toc">${L.chapters.map((x, i) => `<li><a href="#pp-ch${i + 1}" data-pp-to="${i + 1}"><span class="pp-chn num" aria-hidden="true">${i + 1}</span><span>${H(x.title)}</span><i class="pp-tick" aria-hidden="true"></i></a></li>`).join("")}</ol>
+        <div class="pp-side-go"><b>Earn the ${H(c.country)} stamp</b><span class="pl-sub">${c.need} of ${c.total} right stamps your passport.${c.best ? " Your best is " + c.best + "." : ""}</span><button type="button" class="btn btn-primary" data-pp-quiz>${ic("play", 14)}${c.cleared ? "Take it again" : "Take the quiz"}</button></div></aside></div>
+      <section class="pp-go"><span class="pp-go-ic" aria-hidden="true">${ic("award", 22)}</span><div class="pl-grow"><b>Earn the ${H(c.country)} stamp</b><span class="pl-sub">5 multiple choice questions, 4 tossups and 2 bonuses. ${c.need} of ${c.total} right stamps your passport.${c.best ? " Your best is " + c.best + " of " + c.total + "." : ""}</span></div><button type="button" class="btn btn-primary" id="pp-quiz">${ic("play", 14)}${c.cleared ? "Take it again" : "Take the quiz"}</button></section>
+    </div>`;
+    wireCommon(el);
+    L.chapters.forEach((x, i) => { const sec = el.querySelector("#pp-ch" + (i + 1)), b = sec && sec.querySelector(".pp-check .pp-mcq"); if (b && x.check) b.querySelectorAll(".pp-opt").forEach((o) => o.onclick = () => { pickMcq(b, x.check, Number(o.dataset.k)); el.querySelector(`[data-pp-to="${i + 1}"]`)?.classList.add("done"); }); });
+    el.querySelectorAll("[data-pp-to]").forEach((a) => a.onclick = (e) => { e.preventDefault(); el.querySelector("#pp-ch" + a.dataset.ppTo)?.scrollIntoView({ behavior: "smooth", block: "start" }); });
+    el.querySelector("#pp-quiz").onclick = () => stopQuiz(c);
+    el.querySelectorAll("[data-pp-quiz]").forEach((b) => b.onclick = () => stopQuiz(c));
+  }
+  function stopQuiz(c) {
+    const el = box(), Q = c.quiz, token = {};
+    const items = [...Q.mcqs.map((m) => ({ k: "mcq", m })), ...Q.tossups.map((t) => ({ k: "tu", t })), ...Q.bonuses.map((b) => ({ k: "bonus", b }))];
+    const total = c.total, per = items.map((it) => (it.k === "bonus" ? it.b.parts.length : 1));
+    let i = 0, right = 0, done = 0, keyFn = null, timer = 0;
+    P.ppQuiz = token;
+    const alive = () => P.ppQuiz === token && el.isConnected && document.contains(el.querySelector(".pp-quiz"));
+    const onKey = (e) => { if (!alive()) { document.removeEventListener("keydown", onKey, true); clearTimeout(timer); return; } if (keyFn) keyFn(e); };
+    document.addEventListener("keydown", onKey, true);
+    el.innerHTML = `<div class="pl-page pp-page" style="--hue:${inkOf(c)}"><div class="pp-quiz">
+      <div class="pp-qtop"><button type="button" class="btn btn-ghost btn-sm" id="pp-leave">${ic("left", 14)}Lesson</button><span class="pp-qbar" role="progressbar" aria-valuemin="0" aria-valuemax="${total}"><i></i></span><span class="pp-qscore num" aria-live="polite">0 right</span></div>
+      <div class="pp-qcard" id="pp-qcard"></div></div></div>`;
+    const card = el.querySelector("#pp-qcard"), barI = el.querySelector(".pp-qbar i"), score = el.querySelector(".pp-qscore");
+    el.querySelector("#pp-leave").onclick = () => { P.ppQuiz = null; renderStop(c); };
+    const paintBar = () => { barI.style.width = Math.round((100 * done) / total) + "%"; el.querySelector(".pp-qbar").setAttribute("aria-valuenow", String(done)); score.textContent = right + " right"; };
+    const foot = (label) => `<div class="pp-qfoot"><span class="pl-sub">${label || ""}</span><button type="button" class="btn btn-primary" data-pp-next>${i + 1 >= items.length ? "See your result" : "Continue"}${ic("right", 14)}</button></div>`;
+    const nextBtn = () => { const b = card.querySelector("[data-pp-next]"); if (b) { b.onclick = () => { i++; show(); }; setTimeout(() => b.focus({ preventScroll: true }), 30); } keyFn = (e) => { if (e.key === "Enter" && !/INPUT/.test(e.target.tagName)) { e.preventDefault(); b && b.click(); } }; };
+    const kindLabel = (it) => (it.k === "mcq" ? "Multiple choice" : it.k === "tu" ? "Tossup" : "Bonus");
+    function show() {
+      clearTimeout(timer); keyFn = null;
+      if (i >= items.length) return finish();
+      const it = items[i], head = `<div class="pp-qk"><span class="pp-tag ${it.k}">${kindLabel(it)}</span><span class="pl-sub num">${i + 1} of ${items.length}</span></div>`;
+      if (it.k === "mcq") {
+        card.innerHTML = head + mcqHtml(it.m, "big") + `<div class="pp-qslot"></div>`;
+        const b = card.querySelector(".pp-mcq");
+        const pick = (k) => { const ok = pickMcq(b, it.m, k); if (ok === null) return; if (ok) right++; done++; paintBar(); card.querySelector(".pp-qslot").innerHTML = foot(); nextBtn(); };
+        b.querySelectorAll(".pp-opt").forEach((o) => o.onclick = () => pick(Number(o.dataset.k)));
+        keyFn = (e) => { if (/^[1-4]$/.test(e.key)) { e.preventDefault(); pick(Number(e.key) - 1); } };
+        return;
+      }
+      if (it.k === "tu") return tossup(it.t, head);
+      return bonus(it.b, head);
+    }
+    // a tossup, read a word at a time: buzz with Space or the button, then type
+    function tossup(t, head) {
+      const raw = strip(t.question).replace(/\s+/g, " ").trim(), words = raw.split(" ");
+      const pAt = words.findIndex((w) => w.includes("(*)")), shown = words.filter((w) => w !== "(*)").map((w) => w.replace("(*)", ""));
+      const powerAt = pAt < 0 ? -1 : words.slice(0, pAt).filter((w) => w !== "(*)").length + (words[pAt] === "(*)" ? 0 : 1);
+      let n = 0, buzzed = false, prompted = false, previous = null;
+      card.innerHTML = head + `<p class="pp-read" aria-live="off"></p><div class="pp-ans" hidden><input type="text" class="pl-ans pp-in" autocomplete="off" spellcheck="false" placeholder="Your answer" aria-label="Your answer"><button type="button" class="btn btn-primary" data-pp-send>Submit</button></div>
+        <div class="pp-qslot"><div class="pp-qfoot"><span class="pl-sub" data-msg>Buzz when you know it. Space buzzes.</span><button type="button" class="btn btn-primary" data-pp-buzz>${ic("bolt", 14)}Buzz</button></div></div>`;
+      const rd = card.querySelector(".pp-read"), ans = card.querySelector(".pp-ans"), inp = card.querySelector(".pp-in"), msg = card.querySelector("[data-msg]"), bz = card.querySelector("[data-pp-buzz]");
+      const tick = () => { if (buzzed || !alive()) return; n++; rd.textContent = shown.slice(0, n).join(" "); if (n < shown.length) timer = setTimeout(tick, 190); else { msg.textContent = "That's the whole question. Buzz to answer."; } };
+      timer = setTimeout(tick, 400);
+      const buzz = () => { if (buzzed) return; buzzed = true; clearTimeout(timer); bz.hidden = true; ans.hidden = false; msg.textContent = ""; rd.classList.add("held"); setTimeout(() => inp.focus(), 20); };
+      bz.onclick = buzz;
+      keyFn = (e) => { if (e.key === " " && !/INPUT/.test(e.target.tagName)) { e.preventDefault(); buzz(); } };
+      const send = () => {
+        const said = inp.value.trim(); if (!said) { inp.focus(); return; }
+        const st = judgeIt(said, t.answer, t.alts, previous);
+        if (st === "prompt" && !prompted) { prompted = true; previous = said; inp.value = ""; inp.placeholder = "A little more specific"; inp.focus(); return; }
+        const ok = st === "accept", power = ok && powerAt >= 0 && n <= powerAt;
+        if (ok) right++; done++; paintBar();
+        try { (ok ? Sound.correct : Sound.incorrect)?.(); } catch (e) {}
+        rd.classList.remove("held"); rd.innerHTML = H(raw).replace(/\s*\(\*\)\s*/, ' <span class="pp-pmark">(*)</span> ');
+        ans.remove();
+        card.querySelector(".pp-qslot").innerHTML = `<div class="pp-verdict ${ok ? "ok" : "no"}"><b>${ok ? (power ? "Power! Right" : "Right") : "Not quite"}</b><span>${t.answer}</span></div>` + foot();
+        nextBtn();
+      };
+      card.querySelector("[data-pp-send]").onclick = send;
+      inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); send(); } });
+    }
+    // a bonus: the lead-in, then each part with its own answer
+    function bonus(b, head) {
+      let p = 0;
+      card.innerHTML = head + `<p class="pp-lead">${H(strip(b.leadin))}</p><div class="pp-parts"></div><div class="pp-qslot"></div>`;
+      const parts = card.querySelector(".pp-parts");
+      const part = () => {
+        const bp = b.parts[p]; let prompted = false, previous = null;
+        const row = document.createElement("div"); row.className = "pp-part";
+        row.innerHTML = `<p><span class="pp-pn num">[10]</span> ${H(strip(bp.q))}</p><div class="pp-ans"><input type="text" class="pl-ans pp-in" autocomplete="off" spellcheck="false" placeholder="Your answer" aria-label="Your answer to part ${p + 1}"><button type="button" class="btn btn-primary" data-pp-send>Submit</button></div>`;
+        parts.appendChild(row);
+        const inp = row.querySelector(".pp-in"); setTimeout(() => inp.focus({ preventScroll: true }), 30);
+        const send = () => {
+          const said = inp.value.trim(); if (!said) { inp.focus(); return; }
+          const st = judgeIt(said, bp.answer, bp.alts, previous);
+          if (st === "prompt" && !prompted) { prompted = true; previous = said; inp.value = ""; inp.placeholder = "A little more specific"; inp.focus(); return; }
+          const ok = st === "accept"; if (ok) right++; done++; paintBar();
+          try { (ok ? Sound.correct : Sound.incorrect)?.(); } catch (e) {}
+          row.querySelector(".pp-ans").outerHTML = `<div class="pp-verdict sm ${ok ? "ok" : "no"}"><b>${ok ? "Right" : "Not quite"}</b><span>${bp.answer}</span></div>`;
+          p++;
+          if (p < b.parts.length) part(); else { card.querySelector(".pp-qslot").innerHTML = foot(); nextBtn(); }
+        };
+        row.querySelector("[data-pp-send]").onclick = send;
+        inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); send(); } });
+      };
+      part();
+    }
+    async function finish() {
+      keyFn = null; done = total; paintBar();
+      const ok = right >= c.need;
+      card.innerHTML = `<div class="pp-result ${ok ? "ok" : ""}"><div class="pp-stamp big${ok ? " got thump" : ""}" role="img" aria-label="${ok ? H(c.country) + " stamped" : "Not stamped"}"><span>${H(c.country)}</span><b>${ok ? "Stamped" : "Not yet"}</b><i>${ok ? "2026" : ""}</i></div>
+        <h2>${ok ? (right === total ? "A Perfect Stop" : "Stamped") : "Not This Time"}</h2><p class="pp-rnum num">${right} of ${total} right</p><p class="pl-sub" data-pp-res>${ok ? "" : c.need + " right earns the stamp. Read the lesson again and have another go."}</p>
+        <div class="pp-qfoot"><button type="button" class="btn" data-pp-lesson>${ic("left", 14)}Lesson</button><span class="pl-sp"></span><button type="button" class="btn" data-pl-quest="passport">Passport</button>${ok && c.n < c.of ? `<button type="button" class="btn btn-primary" data-pp-nextstop>Next stop${ic("right", 14)}</button>` : `<button type="button" class="btn btn-primary" data-pp-again>${ic("review", 14)}Again</button>`}</div></div>`;
+      wireCommon(card);
+      card.querySelector("[data-pp-lesson]").onclick = () => { P.ppQuiz = null; renderStop({ ...c, cleared: c.cleared || ok, best: Math.max(c.best || 0, right) }); };
+      card.querySelector("[data-pp-again]")?.addEventListener("click", () => stopQuiz(c));
+      card.querySelector("[data-pp-nextstop]")?.addEventListener("click", () => { P.ppQuiz = null; go("quest", { questId: "passport", chapterN: c.n + 1 }); });
+      if (ok) { try { Sound.achievement?.(); } catch (e) {} }
+      let r = null; try { r = await post("chapter", { quest: "passport", n: c.n, right, total }); } catch (e) { r = null; }
+      if (r && r.xp) { P.me = null; const res = card.querySelector("[data-pp-res]"); if (res) res.textContent = "+" + fmt(r.xp) + " XP"; }
+    }
+    paintBar(); show();
+  }
+
+  function playChapter(c) {
+    const ids = addCustom(c.tossups, { title: c.title, set: c.questName });
+    const hue = rootColor(c.root), right = [], quest = P.questId, n = c.n;
+    const lq = {
+      pack: "play-" + quest + "-" + n, title: c.title, hue, len: ids.length, path: "/games/quest/" + quest + "/" + n, label: "Chapter", countRight: true,
+      pick: () => ids.slice(),
+      onAnswer: (r) => { right.push(!!(r && r.correct)); },
+      result: (t, passed, why) => chapterResult(t, why, { quest, n, c, right }),
+      missed: () => [], open: () => {}, again: () => { P.questId = quest; P.chapterN = n; playChapter(c); }, back: () => { goTo("games"); go("quest", { questId: quest, chapterN: null }); },
+    };
+    if (typeof startLessonQuiz === "function") startLessonQuiz(lq);
+  }
+  async function chapterResult(t, why, o) {
+    document.getElementById("trial-done")?.remove();
+    const right = (t.res || []).filter((x) => x === "p").length;
+    t.shown = { passed: right >= 3, why };
+    let r = t._playR || null;
+    if (!r && why !== "left" && (t.res || []).length >= 5) { try { r = await post("chapter", { quest: o.quest, n: o.n, right, total: 5 }); } catch (e) { r = null; } t._playR = r; if (r && r.xp) P.me = null; }
+    const el = document.createElement("div");
+    el.id = "trial-done"; el.className = "qb-overlay review-ovl ach-ovl";
+    el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-labelledby", "td-h");
+    const cleared = right >= 3, last = o.n >= (o.c.of || 24);
+    el.innerHTML = `<div class="settings-modal tp-modal td-modal pl-res" tabindex="-1" style="--hue:${rootColor(o.c.root)}"><div class="achd-body td-body">
+        <span class="td-medal${cleared ? " on" : ""}">${r && r.item ? lostSvg(r.item.id, 40) : ic("award", 40)}</span>
+        <h2 id="td-h">${why === "left" ? "Chapter Left" : cleared ? (o.quest === "passport" ? "Stamped" : "Chapter Cleared") : "Not This Time"}</h2>
+        <p class="td-name">${H(o.c.title)}</p>
+        <p class="td-xp num">${right} of 5 right${r && r.xp ? " · +" + fmt(r.xp) + " XP" : ""}</p>
+        <p class="td-why">${why === "left" ? "Play all five to clear it." : r && r.item ? "You found " + H(r.item.phrase || r.item.name) + "! Santa will need that." : cleared ? (right < 5 && o.c.item ? "Get all 5 to find what's hidden here." : "On to the next stop.") : "3 right clears it. Read it again and have another go."}</p>
+      </div><div class="modal-foot"><button type="button" class="btn" id="td-close">Close</button><span class="spacer"></span><button type="button" class="btn" id="pl-map">${ic("left", 14)}Map</button>${cleared && !last ? `<button type="button" class="btn btn-primary" id="pl-next">Next${ic("right", 14)}</button>` : `<button type="button" class="btn btn-primary" id="td-again">${ic("review", 14)}Again</button>`}</div></div>`;
+    const close = () => { document.removeEventListener("keydown", onKey, true); animateRemove(el); try { paintTrialBar(); } catch (e) {} };
+    const finish = () => { close(); try { trialDismiss(); } catch (e) {} };
+    const onKey = (e) => { if (e.key === "Tab") return; e.stopPropagation(); if (e.key === "Escape") { e.preventDefault(); close(); } else if (e.key === "Enter") { e.preventDefault(); (el.querySelector("#pl-next") || el.querySelector("#td-again"))?.click(); } };
+    document.addEventListener("keydown", onKey, true);
+    document.body.appendChild(el);
+    el.querySelector("#td-close").onclick = close;
+    el.querySelector("#pl-map").onclick = () => { finish(); goTo("games"); P.stop = null; go("quest", { questId: o.quest, chapterN: null }); };
+    const nx = el.querySelector("#pl-next"); if (nx) nx.onclick = () => { finish(); goTo("games"); go("quest", { questId: o.quest, chapterN: o.n + 1 }); };
+    const ag = el.querySelector("#td-again"); if (ag) ag.onclick = () => { finish(); playChapter(o.c); };
+    if (cleared && !t._sounded) { t._sounded = true; try { (r && r.item ? Sound.jingle : Sound.achievement)(); } catch (e) {} }
+    try { (nx || ag || el.querySelector(".td-modal")).focus({ preventScroll: true }); } catch (e) {}
+  }
+
+  // ── the gingerbread hunt: the crew (five to a safe) and Santa's four safes ──
+  const COOKIE = (letter, s = 40, ghost) => `<svg class="gb-ck${ghost ? " ghost" : ""}" width="${s}" height="${Math.round(s * 1.15)}" viewBox="0 0 40 46" aria-hidden="true"><path class="gb-body" d="M20 2a8 8 0 0 1 6.6 12.5c1.6.4 3.1 1.2 4.1 2.2l5.5-1.8a3.6 3.6 0 1 1 2.2 6.8l-6.6 2.2c-.2 2.2-.8 4.2-1.7 5.9l4.3 8.6a3.7 3.7 0 1 1-6.6 3.3L23.6 36a8.6 8.6 0 0 1-7.2 0l-4.2 8.7a3.7 3.7 0 1 1-6.6-3.3l4.3-8.6c-.9-1.7-1.5-3.7-1.7-5.9l-6.6-2.2a3.6 3.6 0 1 1 2.2-6.8l5.5 1.8c1-1 2.5-1.8 4.1-2.2A8 8 0 0 1 20 2z"/>${ghost ? "" : `<circle cx="17" cy="9" r="1.3" class="gb-eye"/><circle cx="23" cy="9" r="1.3" class="gb-eye"/><path d="M16.5 12.5q3.5 2.6 7 0" class="gb-ice" fill="none"/><path d="M5 20.5l3 1M35 20.5l-3 1M10 41l2 1.2M30 41l-2 1.2" class="gb-ice"/>`}${letter ? `<text x="20" y="31" class="gb-letter">${H(letter)}</text>` : ghost ? `<text x="20" y="31" class="gb-q">?</text>` : `<circle cx="20" cy="22" r="1.6" class="gb-btn"/><circle cx="20" cy="28" r="1.6" class="gb-btn"/>`}</svg>`;
+  const SAFE_IC = (s = 16) => `<svg width="${s}" height="${s}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3" y="3" width="18" height="16" rx="2"/><circle cx="12" cy="11" r="4"/><path d="M12 7v1.5M12 13.5V15M8 11h1.5M14.5 11H16M6 19v2M18 19v2"/></svg>`;
+  const SAFE = (opened, s = 64) => `<svg class="gb-safe-svg${opened ? " open" : ""}" width="${s}" height="${s}" viewBox="0 0 80 80" aria-hidden="true"><rect x="6" y="6" width="68" height="62" rx="7" class="sf-box"/><rect x="12" y="12" width="56" height="50" rx="4" class="sf-in"/>${opened ? `<circle cx="40" cy="37" r="12" class="sf-glow"/>` : ""}<g class="sf-door"><rect x="12" y="12" width="56" height="50" rx="4" class="sf-face"/><circle cx="40" cy="37" r="12" class="sf-dial"/><circle cx="40" cy="37" r="3" class="sf-hub"/><path d="M40 25v4M40 45v4M28 37h4M48 37h4" class="sf-tick"/><rect x="58" y="31" width="5" height="12" rx="2" class="sf-handle"/></g><path d="M14 68v6M66 68v6" class="sf-foot"/></svg>`;
+  // ── Santa's Quest challenges: a badge on some days' stops, a row in the day's card, a window for each kind ──
+  const ORD = ["", "1st", "2nd", "3rd", "4th", "5th", "6th", "7th"];
+  const chFor = (n) => (P.challenges || []).find((c) => c.day === n) || null;
+  const CH_IC = {
+    find: '<path d="M0-7.5a3.2 3.2 0 0 1 2.6 5c.6.2 1.2.5 1.6.9l2.2-.7a1.4 1.4 0 1 1 .9 2.7l-2.6.9c-.1.9-.3 1.7-.7 2.4l1.7 3.4a1.5 1.5 0 1 1-2.6 1.3L1.4 5a3.4 3.4 0 0 1-2.8 0l-1.7 3.4a1.5 1.5 0 1 1-2.6-1.3l1.7-3.4c-.4-.7-.6-1.5-.7-2.4l-2.6-.9a1.4 1.4 0 1 1 .9-2.7l2.2.7c.4-.4 1-.7 1.6-.9A3.2 3.2 0 0 1 0-7.5z"/>',
+    puzzle: '<rect x="-5.5" y="-1.5" width="11" height="8.5" rx="1.8"/><path d="M-3.2-1.5v-2.4a3.2 3.2 0 0 1 6.4 0v2.4" fill="none" stroke-width="2"/>',
+    trivia: '<text y="5" class="mp-chq">?</text>',
+  };
+  const chBadge = (c) => `<g class="mp-ch ${c.kind}${c.done ? " done" : c.open ? "" : " shut"}" transform="translate(-18 -18)"><title>${H(chTitle(c))}</title><circle r="11"/>${CH_IC[c.kind] || ""}</g>`;
+  const chTitle = (c) => (c.kind === "find" ? (c.done ? "You found " + c.name : "A Gingerbread Man Is Loose") : c.name);
+  function chSub(c) {
+    if (!c.open) return "Comes up on Dec " + c.day;
+    if (c.kind === "find") return c.done ? `${c.name} carries the letter ${c.letter}` : "Find where he's hiding";
+    if (c.kind === "puzzle") return c.done ? "Opened" + (c.prize && c.prize.name ? ", it held " + c.prize.name.toLowerCase() : "") : "Locked · " + c.known.map((l) => l || "_").join(" ");
+    return c.done ? `${c.right} of ${c.n} right` : c.answered ? `${c.answered} of ${c.n} answered` : `${c.n} questions`;
+  }
+  function openChallenge(c) {
+    if (!c || !c.open) return;
+    if (c.kind === "find") return findInfo(c);
+    if (c.kind === "puzzle") return openSafe(c);
+    if (c.kind === "trivia") return openTrivia(c);
+  }
+  const afterChallenge = () => { P.me = null; HUNT.at = 0; if (document.querySelector("#games-screen.active") && P.view === "quest" && !P.chapterN) renderQuest(); else if (document.querySelector("#games-screen.active") && P.view === "hub") render(); };
+  function findInfo(c) {
+    const s = (P.challenges || []).find((x) => x.kind === "puzzle" && x.id === c.safe);
+    modal("pl-crew", `<div class="settings-modal tp-modal gb-info" tabindex="-1"><div class="achd-body td-body"><span class="gb-big${c.done ? "" : " ghost"}">${COOKIE(c.done ? c.letter : "", 72, !c.done)}</span><h2>${c.done ? H(c.name) : "A Gingerbread Man Is Loose"}</h2>
+      <p class="td-why">${c.done ? `Found. ${H(c.name)} carries the letter <b class="gb-tile">${H(c.letter)}</b>, the ${ORD[c.pos] || c.pos} letter of the password for ${H(s ? s.name.toLowerCase() : "a safe")}.` : H(c.hint || "")}</p></div>
+      <div class="modal-foot"><span class="spacer"></span><button type="button" class="btn btn-primary" data-close>OK</button></div></div>`, { label: c.name });
+  }
+  // a trivia round: five questions, one at a time, each judged on the server as it's answered
+  function openTrivia(c) {
+    let i = c.answered || 0, right = c.right || 0, busy = false, changed = false;
+    const qs = c.questions || [];
+    // (15.169) only an answer changes anything: just looking closes without bringing the page up to date
+    const m = modal("pl-trivia", `<div class="settings-modal tp-modal gb-info tv-box" tabindex="-1"><div class="modal-head"><h2>${H(c.name)}</h2><span class="spacer"></span><span class="pl-sub num" id="tv-n"></span></div><div class="achd-body tv-body" id="tv-body"></div><div class="modal-foot" id="tv-foot"></div></div>`, { label: c.name, onClose: () => { if (changed) afterChallenge(); } });
+    const body = m.el.querySelector("#tv-body"), foot = m.el.querySelector("#tv-foot"), count = m.el.querySelector("#tv-n");
+    const pips = () => `<div class="tv-pips">${qs.map((q, k) => `<i class="${k < i ? (q._ok ?? (q.picked === q.a) ? "ok" : "no") : k === i ? "now" : ""}"></i>`).join("")}</div>`;
+    const end = () => {
+      count.textContent = "";
+      const cleared = right >= 3;
+      // (15.169) and every question again, with the answer picked and the right one
+      const review = qs.map((q, k) => {
+        if (q.picked == null || q.a == null) return "";
+        const ok = q.picked === q.a;
+        return `<li class="tv-rev"><p>${H(q.q)}</p><span class="tv-ans ${ok ? "ok" : "no"}">${ic(ok ? "check" : "x", 14)}${H(q.o[q.picked])}<em>your answer</em></span>${ok ? "" : `<span class="tv-ans ok">${ic("check", 14)}${H(q.o[q.a])}</span>`}</li>`;
+      }).join("");
+      body.innerHTML = `${pips()}<div class="tv-end"><span class="tv-big num">${right} of ${qs.length}</span><p class="td-why">${cleared ? "Cleared. Santa's elves are impressed." : "Not this time. 3 right clears a round."}</p></div>${review ? `<ol class="tv-review">${review}</ol>` : ""}`;
+      foot.innerHTML = `<span class="spacer"></span><button type="button" class="btn btn-primary" data-close>Done</button>`;
+      foot.querySelector("[data-close]").onclick = () => m.close();
+    };
+    const show = () => {
+      if (i >= qs.length) return end();
+      const q = qs[i];
+      count.textContent = (i + 1) + " of " + qs.length;
+      body.innerHTML = `${pips()}<p class="tv-q">${H(q.q)}</p><div class="tv-opts">${q.o.map((o, k) => `<button type="button" class="tv-opt" data-k="${k}"><span class="tv-key">${"ABCD"[k]}</span>${H(o)}</button>`).join("")}</div>`;
+      foot.innerHTML = `<span class="pl-sub" id="tv-msg"></span><span class="spacer"></span>`;
+      body.querySelectorAll(".tv-opt").forEach((b) => b.onclick = () => pick(Number(b.dataset.k)));
+      try { body.querySelector(".tv-opt").focus({ preventScroll: true }); } catch (e) {}
+    };
+    const pick = async (k) => {
+      if (busy) return; busy = true;
+      let r = null; try { r = await post("trivia", { id: c.id, q: i, pick: k, tz: tzMin() }); } catch (e) { r = { error: errText(e) }; }
+      busy = false;
+      if (!r || r.error) { const msg = foot.querySelector("#tv-msg"); if (msg) msg.textContent = (r && r.error) || "Couldn't send that. Try again."; return; }
+      const q = qs[i]; q.picked = k; q.a = r.a; q._ok = r.ok; right = r.right; changed = true;
+      body.querySelectorAll(".tv-opt").forEach((b) => { const j = Number(b.dataset.k); b.disabled = true; if (j === r.a) b.classList.add("right"); else if (j === k) b.classList.add("wrong"); });
+      try { (r.ok ? Sound.correct : Sound.incorrect)?.(); } catch (e) {}
+      i++;
+      foot.innerHTML = `<span class="pl-sub">${r.ok ? "Right." : "Not quite."}${r.done && r.xp ? " +" + fmt(r.xp) + " XP" : ""}</span><span class="spacer"></span><button type="button" class="btn btn-primary" id="tv-next">${i >= qs.length ? "See how you did" : "Next"}${ic("right", 14)}</button>`;
+      const nx = foot.querySelector("#tv-next"); nx.onclick = show; nx.focus();
+    };
+    if (c.done) { i = qs.length; end(); } else show();
+  }
+  function openSafe(s) {
+    if (!s || !s.open) return;
+    s.opened = s.done;
+    const len = s.len, wheels = Array.from({ length: len }, (_, i) => (s.known && s.known[i]) || "A");
+    let at = 0, busy = false, opened = false;
+    const letters = (s.known || []).map((l) => `<span class="gb-tile${l ? "" : " none"}">${l ? H(l) : "?"}</span>`).join("");
+    const from = (s.finds || []).map((f) => `${H(f.name)} (Dec ${f.day})${f.done ? "" : ", still hiding"}`).join(" and ");
+    const m = modal("pl-safe", `<div class="settings-modal tp-modal gb-safebox${s.opened ? " opened" : ""}" tabindex="-1"><div class="achd-body td-body">
+        <div class="gb-safe-big">${SAFE(s.opened, 132)}${s.opened && s.prize ? `<span class="gb-prize">${lostSvg(s.prize.id, 40)}</span>` : ""}</div>
+        <h2>${H(s.name)}</h2>
+        ${s.opened ? `<p class="td-why">Open. Inside was ${H(s.prize && s.prize.name ? s.prize.name.toLowerCase() : "something Santa lost")}.</p>` : `
+        <p class="pl-story gb-riddle">${H(s.riddle || "")}</p>
+        <p class="pl-story gb-riddle gb-hint2"${s.hint ? "" : " hidden"}>${H(s.hint || "")}</p>
+        <div class="gb-tiles" aria-label="Letters the gingerbread men carry">${letters}</div>
+        ${from ? `<p class="pl-sub gb-from">Letters come from ${from}</p>` : ""}
+        <div class="gb-wheels" role="group" aria-label="The lock">${wheels.map((w, i) => `<div class="gb-wheel${i === 0 ? " at" : ""}" data-i="${i}"><button type="button" class="gb-up" aria-label="Next letter">${icx("up", 14)}</button><b class="num" aria-live="polite">${H(w)}</b><button type="button" class="gb-dn" aria-label="Letter before">${ic("down", 14)}</button></div>`).join("")}</div>
+        <p class="gb-msg" id="gb-msg" role="status"></p>`}
+      </div><div class="modal-foot"><button type="button" class="btn" data-close>Close</button><span class="spacer"></span>${s.opened ? "" : `<button type="button" class="btn btn-primary" id="gb-open">${icx("key", 14)}Open</button>`}</div></div>`, { label: s.name, onClose: () => { if (opened) afterChallenge(); }, onKey: (e) => {
+      if (s.opened || busy) return;
+      if (/^[a-z]$|^(Backspace|Arrow\w+|Enter|\s)$/i.test(e.key)) e.stopPropagation();
+      const cur = Math.min(at, len - 1);
+      if (/^[a-z]$/i.test(e.key) && !e.metaKey && !e.ctrlKey) { e.preventDefault(); if (at >= len) at = len - 1; set(at, e.key.toUpperCase()); at++; mark(); }
+      else if (e.key === "Backspace") { e.preventDefault(); at = Math.max(0, at - 1); mark(); }
+      else if (e.key === "ArrowLeft") { e.preventDefault(); at = Math.max(0, cur - 1); mark(); }
+      else if (e.key === "ArrowRight") { e.preventDefault(); at = Math.min(len - 1, cur + 1); mark(); }
+      else if (e.key === "ArrowUp") { e.preventDefault(); spin(cur, 1); }
+      else if (e.key === "ArrowDown") { e.preventDefault(); spin(cur, -1); }
+      else if (e.key === "Enter") { e.preventDefault(); tryOpen(); }
+    } });
+    if (s.opened) return;
+    const W = [...m.el.querySelectorAll(".gb-wheel")];
+    const set = (i, ch) => { wheels[i] = ch; const b = W[i].querySelector("b"); b.textContent = ch; W[i].classList.remove("tick"); void W[i].offsetWidth; W[i].classList.add("tick"); };
+    const spin = (i, d) => set(i, String.fromCharCode(65 + ((wheels[i].charCodeAt(0) - 65 + d + 26) % 26)));
+    const mark = () => W.forEach((w, i) => w.classList.toggle("at", i === Math.min(at, len - 1)));
+    W.forEach((w, i) => { w.querySelector(".gb-up").onclick = () => { at = i; mark(); spin(i, 1); }; w.querySelector(".gb-dn").onclick = () => { at = i; mark(); spin(i, -1); }; w.querySelector("b").onclick = () => { at = i; mark(); }; });
+    const msg = m.el.querySelector("#gb-msg"), boxEl = m.el.querySelector(".gb-safebox");
+    const tryOpen = async () => {
+      if (busy) return; busy = true;
+      let r = null; try { r = await post("safe", { id: s.id, guess: wheels.join(""), tz: tzMin() }); } catch (e) { r = { error: errText(e) }; }
+      busy = false;
+      if (r && r.error) { msg.textContent = r.error; return; }
+      if (!r || !r.ok) { msg.textContent = "Click. It doesn't budge."; if (r && r.hint) { const h2 = m.el.querySelector(".gb-hint2"); if (h2 && h2.hidden) { h2.textContent = r.hint; h2.hidden = false; msg.textContent = "Click. It doesn't budge. Here's another hint."; } } boxEl.classList.remove("shake"); void boxEl.offsetWidth; boxEl.classList.add("shake"); try { Sound.incorrect(); } catch (e) {} return; }
+      opened = true;
+      boxEl.classList.add("opening");
+      try { Sound.jingle(); } catch (e) {}
+      const big = m.el.querySelector(".gb-safe-big"); big.innerHTML = SAFE(true, 132) + (r.prize ? `<span class="gb-prize pop">${lostSvg(r.prize.id, 40)}</span>` : "");
+      msg.innerHTML = r.prize ? `It's open. You found <b>${H(r.prize.phrase || r.prize.name)}</b>! +${fmt(r.xp)} XP` : "It's open.";
+      m.el.querySelector("#gb-open")?.remove();
+      P.me = null;
+    };
+    m.el.querySelector("#gb-open").onclick = tryOpen;
+    try { m.el.querySelector(".gb-safebox").focus({ preventScroll: true }); } catch (e) {}
+  }
+
+  // ── the gingerbread men hidden around the site: the open, unfound ones peek out where their hint says ──
+  const HUNT = { list: [], at: 0, loading: null, t: 0, obs: null };
+  // (round 7; the user: "i dont like how the gingerbread and safes go along with santa's quests ... remove them") the
+  // gingerbread men no longer hide around the site
+  const HUNT_ON = false;
+  async function huntLoad(force) {
+    if (!HUNT_ON || !on()) { HUNT.list = []; return; }
+    if (!force && Date.now() - HUNT.at < 5 * 60e3) return;
+    if (HUNT.loading) return HUNT.loading;
+    HUNT.loading = api("hunt?tz=" + tzMin()).then((v) => { P.challenges = (v && v.challenges) || P.challenges || []; HUNT.list = (v && v.challenges ? v.challenges : []).filter((c) => c.kind === "find" && c.open && !c.done && c.key); HUNT.at = Date.now(); }).catch(() => {}).finally(() => { HUNT.loading = null; });
+    return HUNT.loading;
+  }
+  const activeScreen = (id) => !!document.querySelector("#" + id + ".active");
+  const pageOf = (plugin, id) => { try { const r = (window.QB && QB._pages || []).find((p) => p.pluginId === plugin && p.id === id); return r && r.screenEl && r.screenEl.classList.contains("active") ? r.screenEl : null; } catch (e) { return null; } };
+  const headOf = (scr) => scr && (scr.querySelector(".page-head") || scr.querySelector(".top-bar") || scr.firstElementChild);
+  // a screen spot's anchor (the element the gingerbread man peeks out of), or null when it isn't on screen
+  const ANCHOR = {
+    "leaderboards-all": () => (activeScreen("leaderboards-screen") && typeof _lb !== "undefined" && _lb.period === "all" ? headOf(document.getElementById("leaderboards-screen")) : null),
+    multiplayer: () => headOf(pageOf("multiplayer", "lobby")),
+    "settings-hotkeys": () => { const p = document.querySelector("#set-body .set-pane.on[data-pane='hotkeys']"); return p && p.offsetParent ? p : null; },
+    "plugin-guide:flashcards": () => document.querySelector("#plugin-guide[aria-label^='Flashcards'] .pg-head"),
+    stats: () => (activeScreen("stats-screen") ? headOf(document.getElementById("stats-screen")) : null),
+    "trial:Mythology": () => document.querySelector("#pl-trials .tr-card[data-trial='myth'], #trials-screen.active .tr-card[data-trial='myth']"),
+    "gauntlet:ohm": () => document.querySelector(".pl-rung[data-bot='ohm']"),
+    review: () => document.querySelector("#review-menu .settings-modal, #review-menu .tp-modal"),
+    clubs: () => (activeScreen("clubs-screen") ? headOf(document.getElementById("clubs-screen")) : null),
+    achievements: () => document.querySelector("#player-screen.active .pf-ach-head"),
+    streaks: () => (activeScreen("streaks-screen") ? headOf(document.getElementById("streaks-screen")) : null),
+    "paths:Mythology": () => { if (!activeScreen("lessons-screen")) return null; const s = document.querySelector("#lessons-container .lsn-find select"); const u = document.querySelector("#lessons-container .lsn-paths .lsn-unit"); return s && s.value === "Mythology" && u ? u : null; },
+    friends: () => (activeScreen("friends-screen") ? headOf(document.getElementById("friends-screen")) : null),
+  };
+  function huntTargets() {
+    const out = [];
+    for (const c of HUNT.list) {
+      if (c.where === "screen") { const a = ANCHOR[c.key] && ANCHOR[c.key](); if (a) out.push([c, a, c.key]); }
+      else if (c.where === "lesson") { if (activeScreen("lessons-screen")) { const parts = String(c.key).split("/"); const path = decodeURIComponent(location.pathname + " " + location.hash); if (parts.every((p) => path.includes(p))) { const a = document.querySelector("#lessons-container article h1, #lessons-container h1"); if (a) out.push([c, a, c.key]); } } }
+      else if (c.where === "q" || c.where === "b") {
+        const type = c.where === "q" ? "tossup" : "bonus";
+        for (const st of document.querySelectorAll(`.qb-star[data-qid][data-type="${type}"]`)) { const id = st.dataset.qid; if (huntHash(c.id, c.where, id) === c.key) { const a = st.closest(".qcard") || st.parentElement; if (a) out.push([c, a, id]); } }
+      } else if (c.where === "reader") {
+        let q = null; try { q = activeScreen("practice-screen") && state.currentQuestion ? state.currentQuestion : null; } catch (e) { q = null; }
+        if (q && q.id && huntHash(c.id, "reader", q.id) === c.key) { const a = document.getElementById("question-area"); if (a) out.push([c, a, String(q.id)]); }
+      } else if (c.where === "freq") {
+        for (const f of document.querySelectorAll(".freq-answer[data-answer]")) { const ans = f.dataset.answer; if (huntHash(c.id, "freq", ans) === c.key) { const a = f.closest(".list-row") || f; out.push([c, a, ans]); } }
+      }
+    }
+    return out;
+  }
+  const normHunt = (where, v) => { v = String(v == null ? "" : v).trim(); return where === "freq" ? v.toLowerCase().replace(/\s+/g, " ") : v; };
+  const huntHash = (id, where, target) => (fnv(id + "|" + normHunt(where, target)) >>> 0).toString(36);
+  // (15.169) a hiding gingerbread man: only his head over a present, the rest of him behind it. He stands on the top edge
+  // of the part he hides in, or inside it when nothing shows above it (a list's first row cut his head off)
+  // (round 6; the user: "i dont like how pixelated this always is. and i want him hiding in the page ui, not a present box")
+  // his head and hands over the edge of the page's own box, the rest of him behind it; drawn crisp (no filter, no scaling)
+  const GB_PEEK = `<svg class="gb-peek" width="52" height="40" viewBox="0 0 52 40" aria-hidden="true"><g class="gb-hd"><circle cx="26" cy="17" r="12.5" fill="#b9733d"/><circle cx="26" cy="17" r="12.5" fill="none" stroke="#9a5a2b" stroke-width="1.4"/><path d="M15.5 13.5c2-5 7-7.5 11.5-7" fill="none" stroke="#d99a5e" stroke-width="2.2" stroke-linecap="round" opacity="0.7"/><circle cx="21.5" cy="15" r="2.3" fill="#fff"/><circle cx="30.5" cy="15" r="2.3" fill="#fff"/><circle cx="22" cy="15.4" r="1.25" fill="#2a1a10"/><circle cx="31" cy="15.4" r="1.25" fill="#2a1a10"/><circle cx="18.5" cy="20" r="1.9" fill="#e9877a" opacity="0.8"/><circle cx="33.5" cy="20" r="1.9" fill="#e9877a" opacity="0.8"/><path d="M21.5 21.5c2.6 2.6 6.4 2.6 9 0" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round"/></g><g class="gb-hands"><ellipse cx="11" cy="34.5" rx="6" ry="4.6" fill="#b9733d" stroke="#9a5a2b" stroke-width="1.3"/><ellipse cx="41" cy="34.5" rx="6" ry="4.6" fill="#b9733d" stroke="#9a5a2b" stroke-width="1.3"/><path d="M7 32.5c2.5-1.6 5.5-1.6 8 0M37 32.5c2.5-1.6 5.5-1.6 8 0" fill="none" stroke="#fff" stroke-width="1.5" stroke-linecap="round"/></g></svg>`;
+  const GB_BOX = '<svg class="gb-box" viewBox="0 0 34 18" aria-hidden="true"><rect x="1" y="4" width="32" height="14" rx="2" fill="#e23d48"/><rect x="0" y="1" width="34" height="6" rx="2" fill="#ff5a64"/><rect x="15" y="1" width="4" height="17" fill="#f6c945"/></svg>';
+  // (a box clips him when it scrolls or hides overflow, or when it's painted on its own: content-visibility or paint
+  // containment, as Search's result cards are)
+  const clips = (cs) => cs.overflowY !== "visible" || cs.contentVisibility === "auto" || cs.contentVisibility === "hidden" || /paint|strict|content/.test(cs.contain || "");
+  function gbRoom(a) {
+    if (clips(getComputedStyle(a))) return false;
+    const top = a.getBoundingClientRect().top;
+    for (let e = a.parentElement; e && e !== document.body; e = e.parentElement) {
+      if (clips(getComputedStyle(e))) return top - e.getBoundingClientRect().top + e.scrollTop >= 30;
+    }
+    return top + scrollY >= 30;
+  }
+  function huntScan() {
+    if (!HUNT_ON || !on() || !HUNT.list.length) { document.querySelectorAll(".pl-gb").forEach((x) => x.remove()); return; }
+    const want = huntTargets(), keep = new Set();
+    for (const [c, a, proof] of want) {
+      let g = a.querySelector(`:scope > .pl-gb[data-crew="${c.id}"]`);
+      if (!g) {
+        g = document.createElement("button");
+        g.type = "button"; g.className = "pl-gb"; g.dataset.crew = c.id; g.setAttribute("aria-label", "A gingerbread man is hiding here");
+        g.innerHTML = GB_PEEK;
+        if (getComputedStyle(a).position === "static") a.classList.add("pl-gb-host");
+        g.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); catchCookie(c, proof, g); });
+        a.appendChild(g);
+      }
+      g.classList.toggle("in", !gbRoom(a));
+      keep.add(g);
+    }
+    document.querySelectorAll(".pl-gb").forEach((x) => { if (!keep.has(x)) x.remove(); });
+  }
+  // at most one scan in 250 ms (a throttle: the reader changes the page all the time, so waiting for quiet never came)
+  function huntScanSoon() { if (HUNT.t) return; HUNT.t = setTimeout(() => { HUNT.t = 0; huntScan(); }, 250); }
+  function huntWatch() {
+    if (!HUNT_ON) { document.querySelectorAll(".pl-gb").forEach((x) => x.remove()); return; }
+    if (HUNT.obs || !on()) return;
+    huntLoad().then(huntScanSoon);
+    HUNT.obs = new MutationObserver((recs) => { if (!HUNT.list.length) return; if (recs.every((r) => r.target.closest && r.target.closest(".pl-gb"))) return; huntScanSoon(); });
+    HUNT.obs.observe(document.body, { childList: true, subtree: true });
+    window.addEventListener("popstate", huntScanSoon);
+  }
+  async function catchCookie(c, proof, g) {
+    if (g._busy) return; g._busy = true;
+    g.classList.add("caught");
+    let r = null; try { r = await post("hunt", { id: c.id, proof, tz: tzMin() }); } catch (e) { r = { error: errText(e) }; }
+    if (!r || r.error) { g._busy = false; g.classList.remove("caught"); confirmDialog((r && r.error) || "Couldn't catch them. Try again.", () => {}, { yes: "OK", noCancel: true }); return; }
+    HUNT.list = HUNT.list.filter((x) => x.id !== c.id); P.me = null;
+    setTimeout(() => g.remove(), 450);
+    try { Sound.jingle(); } catch (e) {}
+    const s = r.safe;
+    modal("pl-found", `<div class="settings-modal tp-modal gb-info gb-found" tabindex="-1"><div class="achd-body td-body"><span class="gb-big hop">${COOKIE(r.letter, 84)}</span>
+      <h2>You Found ${H(r.name)}!</h2><p class="td-xp num">${r.n ? r.n + " of " + r.of + " gingerbread men" : ""}${r.xp ? " · +" + fmt(r.xp) + " XP" : ""}</p>
+      <p class="td-why">${H(r.name)} carries the letter <b class="gb-tile">${H(r.letter)}</b>${s ? `, the ${ORD[r.pos] || r.pos} letter of the password for ${H(s.name.toLowerCase())} on Dec ${s.day}` : ""}.</p></div>
+      <div class="modal-foot"><button type="button" class="btn" data-close>Close</button><span class="spacer"></span><button type="button" class="btn btn-primary" id="gb-to-hunt">${icx("map", 14)}Santa's Quest</button></div></div>`, { label: "You found " + r.name });
+    document.getElementById("gb-to-hunt").onclick = () => { animateRemove(document.getElementById("pl-found")); goEvent("hunt"); };
+  }
+
+  // ── Santa's mailroom: letters come at random; a right answer ships a present from your sack ──
+  // Santa's sack: red velvet with a white fur trim and a gold cord, two presents peeking out of it
+  // the sack (round 6; the user: "can you make different icons for different # of presents needed to ship?"): empty and
+  // tied shut at 0, one present peeking out at 1 or 2, two at 3 to 9, bulging with three at 10 to 24, overflowing at 25+
+  const GIFT_SVG = (x, y, w, h, rot, box, rib, bow) => `<g transform="rotate(${rot} ${x + w / 2} ${y + h / 2})"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="2" fill="${box}"/><path d="M${x + w / 2} ${y}v${h}M${x} ${y + h / 2}h${w}" stroke="${rib}" stroke-width="${Math.max(1.6, w / 6.5)}"/>${bow ? `<path d="M${x + w / 2} ${y}c-3-4-7-2-4 .5M${x + w / 2} ${y}c3-4 7-2 4 .5" fill="none" stroke="${rib}" stroke-width="1.7"/>` : ""}</g>`;
+  // the sack shows what's in it (the user: "1-5 will be empty + X presents inside empty", "6+ ... they should exceed the
+  // top of the sack by different amounts"): 0 is the open sack, collapsed on the floor, dark inside; 1 to 5 are that
+  // sack with that many presents in its mouth; from 6 it's the full sack, tied, its pile rising higher as the count does
+  // (6 to 9, 10 to 24, 25 to 49, 50 and up: a candy cane from 25, presents tumbling out at 50)
+  const SACK = (s = 48, n = 0) => {
+    const c = Math.max(0, Math.floor(+n || 0));
+    const tier = c <= 5 ? c : c <= 9 ? 6 : c <= 24 ? 7 : c <= 49 ? 8 : 9;
+    const full = tier >= 6;
+    const grad = `<defs><radialGradient id="pl-sk${tier}" cx="38%" cy="38%" r="72%"><stop offset="0" stop-color="${full ? "#ec5b64" : "#e0525c"}"/><stop offset="0.55" stop-color="${full ? "#c62834" : "#b8303b"}"/><stop offset="1" stop-color="#7a1420"/></radialGradient></defs>`;
+    const shadow = `<ellipse cx="32" cy="62.2" rx="${full ? 21 : 27}" ry="2" fill="#000" opacity="0.22"/>`;
+    const G = "#2f9e5a", B = "#2f6fd1", V = "#9a4fd0", O = "#d9822b", R = "#e23d48", T = "#1a9d94", Y = "#f6c945", Wt = "#f2f8fc";
+    const cane = (x, y) => `<path d="M${x} ${y}v${19 - y}" stroke="#f4f7fb" stroke-width="3.4" stroke-linecap="round"/><path d="M${x} ${y}c0-4 6-4 6 0" fill="none" stroke="#f4f7fb" stroke-width="3.4" stroke-linecap="round"/><path d="M${x} ${y + 2}v${17 - y}M${x} ${y}c0-4 6-4 6 0" fill="none" stroke="${R}" stroke-width="3.4" stroke-linecap="round" stroke-dasharray="2.2 2.6"/>`;
+    let inner;
+    if (!full) {   // the open sack: collapsed cloth pooled on the floor, a floppy white rim, its mouth dark, the cord loose
+      const rim = `<path d="M13 36.2c0-3.6 8.5-6.2 19-6.2s19 2.6 19 6.2c0 1.6-1.6 3-4.4 4 .4 1.4-.4 3-2.6 3.4-1.4-.8-1.8-1.6-1.4-2.4-3.2.5-6.8.8-10.6.8-10.5 0-19-2.6-19-5.8z" fill="#f4f7fb"/>`;
+      // they stand on the floor inside it (tall boxes, the sack hides their lower part), so only their tops and bows
+      // stick out of its mouth; the back ones show a little higher, behind the front ones
+      const IN = (x, top, w, rot, box, rib) => GIFT_SVG(x, top, w, 26, rot, box, rib, true);
+      const row3 = IN(19, 31, 10, -9, V, Y) + IN(35.5, 31, 10, 9, B, Wt) + IN(26.5, 28.5, 11, -2, G, Y);
+      const gifts = [
+        "",
+        IN(25, 29, 14, -4, G, Y),
+        IN(19.5, 30, 12, -7, G, Y) + IN(32.5, 29, 12, 6, B, Wt),
+        row3,
+        IN(27, 24.5, 10, 5, O, Wt) + row3,
+        IN(21, 25, 10, -7, O, Wt) + IN(33, 24.5, 10, 8, R, Y) + row3,
+      ][tier];
+      inner = `<path d="M15 46c-2 4-6 7-9 9.5-2.6 2.2-1.4 5.6 2.4 6.2 3 .5 5.2-.8 8.2-.3 4.4.7 9.4.9 15.4.9s11-.2 15.4-.9c3-.5 5.2.8 8.2.3 3.8-.6 5-4 2.4-6.2-3-2.5-7-5.5-9-9.5z" fill="url(#pl-sk${tier})"/>
+        <path d="M20 50c-1 3-4 6-8 8.5M32 51c0 4 .4 7 1 10M44 50c1 3 4 6 8 8.5M8 59.5c2.5-1.4 5.5-1.2 8 .4M48 60c2.5-1.6 5.5-1.6 8-.2" fill="none" stroke="#7a1420" stroke-width="1.5" stroke-linecap="round" opacity="0.45"/>
+        <path d="M14 52c-2 1.6-4 3.2-5.4 4.6" fill="none" stroke="#fff" stroke-width="2.4" stroke-linecap="round" opacity="0.14"/>
+        <g transform="translate(0 9) rotate(-7 32 36)">${rim}<ellipse cx="32" cy="35.6" rx="14.5" ry="3.5" fill="#3d0b12"/><path d="M18.5 35.8c4-2.4 23-2.4 27 0" fill="none" stroke="#5c121b" stroke-width="1.2" opacity="0.8"/>
+          ${gifts ? `<clipPath id="pl-ski${tier}"><path d="M-20 -40H84V35.6H46.5A14.5 3.5 0 0 1 17.5 35.6H-20Z"/></clipPath><clipPath id="pl-skl${tier}"><path d="M-20 35.6H17.5A14.5 3.5 0 0 0 46.5 35.6H84V84H-20Z"/></clipPath><g clip-path="url(#pl-ski${tier})">${gifts}</g><g clip-path="url(#pl-skl${tier})">${rim}</g>` : ""}
+          <path d="M15 39.4c5 2.8 22 3.4 29 1.6" fill="none" stroke="#d3dde7" stroke-width="1.3" stroke-linecap="round"/></g>
+        <path d="M48 49c3 1.6 4.6 4.4 4.8 7.4s1.8 4.6 5.4 4.4" fill="none" stroke="${Y}" stroke-width="2" stroke-linecap="round"/><circle cx="59" cy="60.6" r="2.1" fill="${Y}"/>`;
+    } else {   // the full sack, tied; the pile above its cuff rises with the count
+      const sx = [1, 1.04, 1.08, 1.12][tier - 6];
+      const body = `<g transform="translate(32 61) scale(${sx} 1) translate(-32 -61)"><path d="M17 25c-9 7-12 17-9 26 3 8 13 10 24 10s21-2 24-10c3-9 0-19-9-26z" fill="url(#pl-sk${tier})"/>
+        <path d="M23 33c-3 7-3 15 1 21M41 33c3 7 3 15-1 21" fill="none" stroke="#7a1420" stroke-width="1.6" stroke-linecap="round" opacity="0.55"/><ellipse cx="21" cy="41" rx="4.5" ry="9" fill="#fff" opacity="0.14"/></g>`;
+      const cuff = `<rect x="13" y="19" width="38" height="9" rx="4.5" fill="#f4f7fb"/><path d="M16 26.5h32" stroke="#d3dde7" stroke-width="1.4" stroke-linecap="round"/>`;
+      const tie = `<path d="M31 27c-4 3-6 7-5 11M33 27c4 3 6 7 5 11" fill="none" stroke="${Y}" stroke-width="2" stroke-linecap="round"/><circle cx="26" cy="39" r="2.2" fill="${Y}"/><circle cx="38" cy="39" r="2.2" fill="${Y}"/>`;
+      let pile, after = "";
+      if (tier === 6) pile = GIFT_SVG(12, 12, 13, 11, -14, V, Y, true) + GIFT_SVG(38, 12, 13, 11, 13, B, Wt, true) + GIFT_SVG(24.5, 9, 14, 13, -3, G, Y, true);
+      else if (tier === 7) pile = GIFT_SVG(11, 10, 13, 12, -18, O, Wt, true) + GIFT_SVG(37, 9, 13, 13, 13, V, Y, true) + GIFT_SVG(23.5, 5, 14, 15, -4, G, Y, true) + GIFT_SVG(26, -5, 12, 11, 5, B, Wt, true);
+      else if (tier === 8) pile = cane(50, -1) + GIFT_SVG(10, 8, 13, 14, -20, O, Wt, true) + GIFT_SVG(37, 7, 13, 14, 12, V, Y, true) + GIFT_SVG(23, 3, 14, 17, -5, G, Y, true) + GIFT_SVG(17, -5, 12, 11, -12, B, Wt, true) + GIFT_SVG(32, -7, 12, 12, 10, R, Y, true);
+      else {
+        pile = cane(51, -6) + GIFT_SVG(9, 8, 13, 14, -22, O, Wt, true) + GIFT_SVG(38, 7, 13, 14, 14, V, Y, true) + GIFT_SVG(23, 3, 14, 17, -5, G, Y, true) + GIFT_SVG(15.5, -5, 12, 11, -12, B, Wt, true) + GIFT_SVG(32, -6, 12, 11, 10, R, Y, true) + GIFT_SVG(24.5, -12, 11, 9, -4, T, Wt, true);
+        after = GIFT_SVG(48, 48, 12, 11, 16, R, Y, true) + GIFT_SVG(2, 51, 10, 10, -14, T, Wt, true);
+      }
+      inner = pile + body + cuff + tie + after;
+    }
+    return `<svg class="ml-sack" width="${s}" height="${s}" viewBox="0 -16 64 80" aria-hidden="true">${grad}${shadow}${inner}</svg>`;
+  };
+  async function renderMail(fresh) {
+    const el = box();
+    if (!fresh && el.dataset.plq !== "mail") { el.innerHTML = `${tabsHtml("mail")}<div class="pl-page">${plSkel(2)}</div>`; wireTabs(el); }
+    const my = ++RSEQ;
+    let v; try { v = fresh || await api("mail"); } catch (e) { v = { error: errText(e) }; }
+    if (my !== RSEQ) return;
+    if (v.error) { el.innerHTML = `<div class="pl-page"><p class="pl-err">${H(v.error)}</p><button type="button" class="btn" data-pl-go="quest">Back to games</button></div>`; wireCommon(el); return; }
+    P.mail = v;
+    setTitle("Games");
+    const L = v.letter;
+    P.mailRecent = v.recent || [];
+    el.innerHTML = `${tabsHtml("mail")}<div class="pl-page ml-page">
+      <div class="ml-desk"><div class="ml-stat sack">${SACK(50, v.sack)}<div><b class="num" id="ml-sack">${fmt(v.sack)}</b><span>in your sack ${tip("You collect presents by powering present tossups. They count for your side once they're shipped. Each letter you answer right ships one.")}</span></div></div>
+        <div class="ml-stat"><b class="num" id="ml-shipped">${fmt(v.shipped)}</b><span>shipped</span></div><div class="ml-stat"><b class="num" id="ml-del">${fmt(v.delivered)}</b><span>letters answered</span></div></div>
+      ${v.started ? "" : `<p class="pl-note">${ic("bulb", 14)}The rope starts Dec 1. Until then you can try the mailroom, but nothing counts for your side.</p>`}
+      ${L ? `<article class="ml-letter" id="ml-letter" style="--c:${rootColor(L.root)}">
+        <div class="ml-env" aria-hidden="true"><span class="ml-stamp"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 3l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.4 6.8 19.2l1-5.9L3.5 9.2l5.9-.8z" fill="currentColor"/></svg></span><span class="ml-from">From ${H(L.name)}${L.age ? ", " + L.age : ""}${L.town ? ", " + H(L.town) : ""}</span><span class="ml-to">To Santa, North Pole</span></div>
+        <div class="ml-paper"><p class="ml-dear">Dear Santa,</p>${L.opening ? `<p>${H(L.opening)}</p>` : ""}${L.wish ? `<p class="ml-wish">${H(L.wish)}</p>` : ""}
+          <div class="ml-clues">${L.clues.map((c, k) => `<p class="ml-clue${k === 0 ? " shown" : ""}" data-k="${k}">${H(c)}</p>`).join("")}</div>
+          <p class="ml-sign" hidden>${/^love,/i.test(L.closing || "") ? H(L.closing) : `${H(L.closing || "")}${L.closing ? "<br>" : ""}Love, ${H(L.name)}`}</p>
+          <div class="ml-result" id="ml-result" hidden></div></div>
+        <div class="ml-act" id="ml-act">
+          <label class="ml-tag"><span class="ml-tag-ic" aria-hidden="true">${icx("gift", 16)}</span><input type="text" class="ml-tag-in" id="ml-ans" autocomplete="off" spellcheck="false" placeholder="${L.prompted ? "A little more specific" : "Write what it is on the gift tag"}" aria-label="What the present is"></label>
+          <button type="button" class="btn btn-primary ml-pack" id="ml-send">Pack it</button>
+          <div class="ml-act-sub"><button type="button" class="btn btn-sm" id="ml-more">${icx("plus", 13)}Another clue</button><span class="pl-sp"></span><button type="button" class="btn btn-ghost btn-sm" id="ml-skip">Skip this letter</button></div>
+        </div>
+      </article>` : !v.sack ? `<div class="hcard pl-card ml-empty">${SACK(70, 0)}<h3>Your Sack Is Empty</h3><p class="pl-sub">Letters come in when you have presents to ship. Power a present tossup to put one in your sack.</p><button type="button" class="btn btn-primary" id="ml-play">${ic("play", 14)}Play tossups</button></div>` : `<p class="pl-sub">No letters right now. Try again in a moment.</p>`}
+      ${(v.recent || []).length ? `<section class="hcard pl-card ml-recent">${head("Recent Letters", "")}<div class="ml-rlist">${v.recent.map((r, i) => `<button type="button" class="ml-rrow" data-ml-old="${i}"${r.letter ? "" : " disabled"}><span class="ml-rav" aria-hidden="true">${H((r.name || "?")[0])}</span><span class="pl-grow"><b>${H(r.name)}</b><span class="pl-sub">${H(r.present ? r.present + " " + r.answer : r.answer)}</span></span>${r.shipped ? `<span class="pl-chip ok">${icx("gift", 12)}Shipped</span>` : ""}<span class="pl-sub ml-rwhen">${relTime(r.at)}</span></button>`).join("")}</div></section>` : ""}
+    </div>`;
+    el.dataset.plq = "mail";
+    wireCommon(el);
+    el.querySelectorAll("[data-ml-old]").forEach((b) => b.onclick = () => openOldLetter(P.mailRecent[Number(b.dataset.mlOld)]));
+    el.querySelector("#ml-play")?.addEventListener("click", () => { try { goTo("practice-tossups"); } catch (e) {} });
+    if (L) wireLetter(el, L, v);
+  }
+  // (15.169) a letter answered before, read again: the whole letter, what was packed, whether it shipped
+  function openOldLetter(r) {
+    if (!r || !r.letter) return;
+    const L = r.letter;
+    modal("ml-old", `<div class="settings-modal ml-old-modal" role="document"><div class="ml-letter static" style="--c:${rootColor(L.root)}">
+      <div class="ml-env" aria-hidden="true"><span class="ml-from">From ${H(L.name)}${L.age ? ", " + L.age : ""}${L.town ? ", " + H(L.town) : ""}</span><span class="ml-to">To Santa, North Pole</span></div>
+      <div class="ml-paper"><p class="ml-dear">Dear Santa,</p>${L.opening ? `<p>${H(L.opening)}</p>` : ""}${L.wish ? `<p class="ml-wish">${H(L.wish)}</p>` : ""}${(L.clues || []).map((c) => `<p>${H(c)}</p>`).join("")}<p class="ml-sign">${/^love,/i.test(L.closing || "") ? H(L.closing) : `${H(L.closing || "")}${L.closing ? "<br>" : ""}Love, ${H(L.name)}`}</p></div>
+      <div class="ml-old-foot"><span class="ml-postmark ${r.ok ? "ok" : "miss"}">${r.shipped ? "Shipped" : "Answered"}</span><span>${r.present ? H(r.present) + " " : ""}<b>${H(r.answer || "")}</b></span><span class="pl-sp"></span><span class="pl-sub">${relTime(r.at)}</span><button type="button" class="btn btn-sm" data-close>Close</button></div>
+    </div></div>`, { label: "A letter from " + (L.name || "a child") });
+  }
+  function wireLetter(el, L, v) {
+    let shown = 1, done = false;
+    const more = el.querySelector("#ml-more"), send = el.querySelector("#ml-send"), inp = el.querySelector("#ml-ans"), skip = el.querySelector("#ml-skip");
+    const reveal = () => { if (shown >= L.clues.length) return; el.querySelector(`.ml-clue[data-k="${shown}"]`)?.classList.add("shown"); shown++; if (shown >= L.clues.length) more.disabled = true; inp.focus(); };
+    more.onclick = reveal;
+    skip.onclick = async () => { skip.disabled = true; let n = null; try { n = await post("mail/skip"); } catch (e) {} renderMail(n && !n.error ? n : null); };
+    const answer = async () => {
+      if (done) return;
+      const said = inp.value.trim(); if (!said) { inp.focus(); return; }
+      send.disabled = more.disabled = inp.disabled = skip.disabled = true;
+      let r = null; try { r = await post("mail", { key: L.key, answer: said, clue: shown }); } catch (e) { r = { error: errText(e) }; }
+      if (r && r.status === "prompt") { send.disabled = inp.disabled = skip.disabled = false; more.disabled = shown >= L.clues.length; inp.value = ""; inp.placeholder = "A little more specific"; inp.focus(); return; }
+      if (!r || r.error) { send.disabled = inp.disabled = skip.disabled = false; more.disabled = shown >= L.clues.length; const res = el.querySelector("#ml-result"); res.hidden = false; res.className = "ml-result err"; res.textContent = (r && r.error) || "Couldn't send that. Try again."; return; }
+      done = true;
+      el.querySelectorAll(".ml-clue").forEach((c) => c.classList.add("shown"));
+      el.querySelector(".ml-sign").hidden = false;
+      const art = el.querySelector("#ml-letter"); art.classList.add(r.ok ? "ok" : "miss");
+      const res = el.querySelector("#ml-result"); res.hidden = false; res.className = "ml-result " + (r.ok ? "ok" : "miss");
+      const what = (r.present ? H(r.present) + " " : "") + "<b>" + H(r.answer || "") + "</b>";
+      res.innerHTML = `<span class="ml-postmark">${r.ok ? "Packed" : "Wrong present"}</span><span>${r.ok ? "The elves are wrapping " + what + "." : "It was " + what + "."}${r.ok && r.shipped ? " One present from your sack shipped too." : r.ok && !r.sack && !r.shipped ? " Your sack is empty, so nothing shipped." : ""}</span>${r.xp ? `<span class="pl-sub num">+${fmt(r.xp)} XP${r.pts ? " · +" + fmt(r.pts) + " points" : ""}</span>` : ""}`;
+      if (r.ok && r.shipped) { const g = document.createElement("span"); g.className = "ml-fly"; g.innerHTML = `<svg viewBox="0 0 24 24" width="30" height="30"><rect x="4" y="9" width="16" height="11" rx="1.6" fill="#e23d48"/><rect x="3" y="7" width="18" height="4" rx="1" fill="#c22f3a"/><path d="M12 7v13" stroke="#f6c945" stroke-width="2.4"/><path d="M12 7c-2-4-6-3-4 0M12 7c2-4 6-3 4 0" stroke="#f6c945" stroke-width="1.8" fill="none"/></svg>`; art.appendChild(g); }
+      const sk = document.getElementById("ml-sack"), sh = document.getElementById("ml-shipped"), dl = document.getElementById("ml-del");
+      if (sk) { sk.textContent = fmt(r.sack); const ic0 = el.querySelector(".ml-stat.sack .ml-sack"); if (ic0) ic0.outerHTML = SACK(50, r.sack); } if (sh) sh.textContent = fmt(r.shippedN); if (dl) dl.textContent = fmt(r.delivered);
+      try { (r.ok ? Sound.correct : Sound.incorrect)?.(); } catch (e) {}
+      P.me = null;
+      const act = el.querySelector("#ml-act");
+      act.innerHTML = `<span class="ml-act-done pl-sub">${r.ok ? "Letter answered" : "Letter returned"}</span><button type="button" class="btn btn-primary ml-pack" id="ml-next">Next letter${ic("right", 14)}</button>`;
+      const nx = act.querySelector("#ml-next"); nx.onclick = () => renderMail(); nx.focus();
+    };
+    send.onclick = answer;
+    inp.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); answer(); } });
+    setTimeout(() => { try { inp.focus({ preventScroll: true }); } catch (e) {} }, 50);
+  }
+
+  // ── the bot gauntlet: a short game against each bot, in the app's reader (Rival's way: the bot buzzes by its plan) ──
+  async function drawGauntlet(body) {
+    const g = await api("gauntlet");
+    body.innerHTML = `<div class="pl-grid">${card("pl-ladder", head("The ladder", `Rung ${g.rung} of 10 beaten · the boss plays ${H(catName(g.bossCat).toLowerCase())} this week`) +
+      `<div class="pl-rungs">${g.bots.slice().reverse().map((b) => `<div class="pl-rung${b.beaten ? " past" : ""}${b.open && !b.beaten ? " me" : ""}${b.boss ? " boss" : ""}" data-bot="${b.id}"><span class="pl-av" style="--c:${b.color}">${H(b.name.replace(/^(Dr\.|The) /, "")[0])}</span><span class="pl-grow"><b>${H(b.name)}</b><span class="pl-sub">${H(b.style)}${b.cat ? " · " + H(catName(b.cat).toLowerCase()) : ""}</span></span><span class="pl-sub num">Rung ${b.rung}</span>${b.open ? `<button type="button" class="btn btn-sm${b.beaten ? "" : " btn-primary"}" data-pl-bot="${b.id}">${b.beaten ? "Again" : "Play"}</button>` : `<span class="pl-sub">${ic("lock", 12)}</span>`}</div>`).join("")}</div>`)}
+      ${card("pl-gnote", head("How a game goes") + `<p class="pl-sub">Ten tossups against the bot on the reader you practice on. Buzz before it does. 15 for a power, 10 for a right answer, minus 5 for a neg. Win to open the next rung and earn 50 XP a rung. The boss changes category every Monday.</p>${g.history.length ? `<h3 class="pl-h3">Recent wins</h3><div class="pl-list">${g.history.map((w) => `<div class="pl-li"><span class="pl-grow">${H((g.bots.find((b) => b.id === w.bot) || {}).name || w.bot)}</span><span class="num">${fmt(w.me)} to ${fmt(w.them)}</span><span class="pl-sub">${relTime(w.at)}</span></div>`).join("")}</div>` : ""}`)}</div>`;
+    body.querySelectorAll("[data-pl-bot]").forEach((b) => b.onclick = () => startGauntlet(g.bots.find((x) => x.id === b.dataset.plBot)));
+  }
+  async function startGauntlet(bot) {
+    if (!bot) return;
+    const cat = bot.cat ? "&categories=" + encodeURIComponent(bot.cat) : "";
+    let rows = [];
+    try { const d = await API.get("/api/tossups/query?random=1&limit=14&powermarkOnly=true&standard=true&difficulties=2,3,4" + cat); rows = (d && d.rows) || []; } catch (e) { rows = []; }
+    if (rows.length < 10) { try { const d = await API.get("/api/tossups/query?random=1&limit=14&powermarkOnly=true&difficulties=2,3,4,5" + cat); rows = (d && d.rows) || rows; } catch (e) {} }
+    if (rows.length < 4) { confirmDialog("Couldn't find questions for this game. Try again in a moment.", () => {}, { yes: "OK", noCancel: true }); return; }
+    const pool = rows.map((r) => String(r.answer_sanitized || "").replace(/\s*[\[(].*$/, "").trim()).filter(Boolean);
+    const G = { bot, me: 0, them: 0, n: 0, len: Math.min(10, rows.length), cur: null, over: false };
+    P.game = G;
+    const panel = (el) => { el.innerHTML = `<div class="pl-gpanel"><div class="pl-row"><span class="pl-av" style="--c:var(--accent)">${H(((Account.user && (Account.user.displayName || Account.user.handle)) || "Y")[0].toUpperCase())}</span><b>You</b><span class="pl-sp"></span><b class="num pl-gs" id="pl-g-me">${G.me}</b></div><div class="pl-row"><span class="pl-av" style="--c:${bot.color}">${H(bot.name.replace(/^(Dr\.|The) /, "")[0])}</span><b>${H(bot.name)}</b><span class="pl-sp"></span><b class="num pl-gs" id="pl-g-them">${G.them}</b></div><div class="pl-sub" id="pl-g-n">Tossup ${Math.min(G.n, G.len) || 1} of ${G.len}</div></div>`; };
+    const repaint = () => { const a = document.getElementById("pl-g-me"), b = document.getElementById("pl-g-them"), c = document.getElementById("pl-g-n"); if (a) a.textContent = G.me; if (b) b.textContent = G.them; if (c) c.textContent = "Tossup " + Math.min(Math.max(1, G.n), G.len) + " of " + G.len; };
+    G.repaint = repaint;
+    startPluginPractice({
+      title: "Gauntlet vs " + bot.name, ids: rows.slice(0, G.len).map((r) => r.id), panel, hideScore: true, doneText: "That's the game.",
+      onTick(i, q, len) {
+        const c = G.cur; if (!c || c.q !== q || c.buzzed || G.over || !len) return;
+        if (i / len < c.f) return;
+        c.buzzed = true;
+        const said = c.right ? String(q.answer_sanitized || "").replace(/\s*[\[(].*$/, "").trim() : pool.filter((a) => a && a !== String(q.answer_sanitized || "").replace(/\s*[\[(].*$/, "").trim())[Math.floor(Math.random() * Math.max(1, pool.length - 1))] || "";
+        const pf = String(q.question_sanitized || "").indexOf("(*)"), plen = String(q.question_sanitized || "").length || 1;
+        c.pts = pf >= 0 && i / len <= pf / plen ? 15 : 10;
+        opponentBuzz({ name: bot.name, answer: said, correct: c.right, done(ok) { if (!ok) { G.them -= 5; repaint(); } } });
+      },
+      onLeave() { G.over = true; P.game = null; },
+    });
+  }
+  // the bot's plan for a question: when it buzzes and whether it's right (its style, its category, the difficulty)
+  function botPlan(bot, q) {
+    const d = Number(q && q.difficulty) || 3, dAdj = (d - 3) * 0.04;
+    let f = bot.buzz + dAdj + (Math.random() - 0.5) * 0.16, acc = bot.acc - (d - 3) * 0.03;
+    if (bot.cat) { const mine = q && (q.category === bot.cat || (bot.cat === "Science" && q.category === "Math")); if (mine) { f -= 0.12; acc += 0.06; } else if (!bot.boss) { f += 0.12; acc -= 0.3; } }
+    return { q, f: Math.max(0.1, Math.min(0.98, f)), right: Math.random() < Math.max(0.05, Math.min(0.98, acc)), buzzed: false, pts: 10 };
+  }
+  async function gauntletDone(G) {
+    if (G.over) return; G.over = true;
+    const won = G.me > G.them;
+    let r = null; try { r = await post("gauntlet", { bot: G.bot.id, won, me: G.me, them: G.them }); } catch (e) {}
+    P.me = null;
+    confirmDialog(`${won ? "You beat " + G.bot.name : G.bot.name + " won"}, ${G.me} to ${G.them}.${r && r.xp ? " +" + fmt(r.xp) + " XP." : ""}${won && r && r.rung ? " Rung " + r.rung + " of 10." : ""}`, () => { try { endSession(); } catch (e) {} goTo("games"); P.tab = "gauntlet"; go("hub"); }, { yes: "Back to the ladder", noCancel: true });
+    try { (won ? Sound.achievement : Sound.incorrect)?.(); } catch (e) {}
+  }
+
+  // ── the community boss ──
+  async function drawBoss(body) {
+    const b = await api("boss");
+    const left = Math.max(0, b.hp - b.dmg), pct = b.hp ? (100 * left) / b.hp : 0;
+    body.innerHTML = `<div class="pl-grid">${card("pl-bosscard", `<div class="pl-boss-top"><span class="pl-av big" style="--c:${rootColor(b.boss.root)}">${H(b.boss.name.replace(/^The /, "")[0])}</span><div><h2>${H(b.boss.name)}</h2><p class="pl-sub">${H(catName(b.boss.root))} boss · until ${new Date(b.ends).toLocaleDateString(undefined, { weekday: "long" })}</p></div></div>
+        ${bar(pct, b.fallen ? "var(--green)" : "var(--red)", "hp")}
+        <div class="pl-row"><span class="num pl-sub">${b.fallen ? "Fallen" : fmt(left) + " of " + fmt(b.hp) + " XP left"}</span><span class="pl-sp"></span><span class="pl-sub">You hit it for <b class="num">${fmt(b.mine)}</b></span></div>
+        <p class="pl-fine">All the XP anyone earns in ${H(catName(b.boss.root).toLowerCase())} this week hits it. If it falls by Sunday, everyone who hit it gets its badge.</p>`)}
+      ${card("pl-hitters", head("Top hitters") + (b.top.length ? `<div class="pl-list">${b.top.map((t, i) => `<div class="pl-li${t.you ? " me" : ""}"><span class="num pl-sub">${i + 1}</span><span class="pl-grow">${H(t.displayName || t.handle)}</span><span class="num">${fmt(t.x)} XP</span></div>`).join("")}</div>` : `<p class="pl-sub">Nobody has hit it yet this week.</p>`) + `<p class="pl-fine">${b.won ? "You've helped bring down " + b.won + " " + (b.won === 1 ? "boss" : "bosses") + "." : "Bosses you help bring down show here."}</p>` +
+        (b.history.length ? `<h3 class="pl-h3">Past weeks</h3><div class="pl-list">${b.history.map((h) => `<div class="pl-li"><span class="pl-grow">${H(h.name)}</span><span class="pl-chip">${h.fallen ? "Fallen" : "Got away"}</span></div>`).join("")}</div>` : ""))}</div>`;
+  }
+
+  // ── the friends' moments (on the Friends page, under the list) ──
+  const FEED = {
+    level: (d) => `reached level ${d.level}`, quests: () => "finished all three weekly quests", chapter: (d) => `cleared ${H(d.name)}, ${H(d.title)}`, stamp: (d) => `got the ${H(d.title)} stamp`,
+    found: (d) => `found ${H(d.item)} for Santa`, rung: (d) => `beat ${H(d.bot)} on rung ${d.rung} of the gauntlet`, boss: (d) => `helped bring down ${H(d.name)}`, run: (d) => `got ${d.n} tossups in a row`, lesson: (d) => `got three stars on ${H(d.title)}`,
+    ginger: (d) => (d.n > 1 ? `has found ${d.n} gingerbread men` : `found ${H(d.name)}, the first gingerbread man`), trivia: (d) => `got all ${d.n} right in ${H(d.name)}`, crew: () => "found the whole gingerbread crew", safe: (d) => `opened ${H(String(d.name || "a safe").replace(/^The /, "the "))}${d.item ? " and found " + H(d.item) : ""}`, letters: (d) => `answered ${d.n} letters to Santa`,
+  };
+  async function friendsMoments(c) {
+    if (!on() || !c) return;
+    const page = c.querySelector(".fr-page"); if (!page) return;
+    let sec = page.querySelector(".pl-moments");
+    if (!sec) { sec = document.createElement("section"); sec.className = "fr-sec pl-moments"; sec.innerHTML = `<h2 class="eyebrow">Moments</h2><div class="pl-list">${skb("100%", "sk-line")}${skb("80%", "sk-line")}${skb("90%", "sk-line")}</div>`; page.appendChild(sec); }
+    let v = null; try { v = await api("feed"); } catch (e) { v = null; }
+    if (!sec.isConnected) return;
+    const list = sec.querySelector(".pl-list");
+    if (!v || !v.items) { list.innerHTML = `<p class="pl-sub">Couldn't load this.</p>`; return; }
+    list.innerHTML = v.items.length ? v.items.slice(0, 30).map((it) => `<div class="pl-li pl-feedrow"><span class="pl-av" style="--c:var(--accent)">${H(((it.who && (it.who.displayName || it.who.handle)) || "?")[0].toUpperCase())}</span><span class="pl-grow"><b>${it.you ? "You" : H((it.who && (it.who.displayName || it.who.handle)) || "Someone")}</b> ${(FEED[it.kind] || (() => "did something"))(it.data || {})}<span class="pl-sub"> · ${relTime(it.at)}</span></span>${it.you ? (it.cheers ? `<span class="pl-sub">${it.cheers} ${it.cheers === 1 ? "cheer" : "cheers"}</span>` : "") : `<button type="button" class="btn btn-sm${it.cheered ? " on" : ""}" data-pl-cheer="${it.id}" aria-pressed="${it.cheered}">${ic("sparkle", 13)}${it.cheered ? "Cheered" : "Cheer"}${it.cheers ? " " + it.cheers : ""}</button>`}</div>`).join("") : `<p class="pl-sub">Nothing yet.</p>`;
+    list.querySelectorAll("[data-pl-cheer]").forEach((b) => b.onclick = async () => { b.disabled = true; try { await post("cheer", { id: Number(b.dataset.plCheer) }); } catch (e) {} friendsMoments(c); });
+  }
+
+  // ── the year's events and their quests ──
+  async function drawEvents(body) {
+    const v = await api("calendar");
+    body.innerHTML = `<div class="pl-grid">${card("pl-cal", head("The year's events", "Each has its own item to collect and a story quest") + `<div class="pl-months">${v.events.map((e) => `<div class="pl-month${e.live ? " live" : " new"}${e.now ? " now" : ""}"><span class="pl-sub">${new Date(e.from).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span><b>${H(e.name)}</b><span class="pl-sub">Collect ${H(e.items)}</span>${e.quest ? `<button type="button" class="btn btn-sm" data-pl-quest="${H(e.quest)}">${H(e.questName)}${e.chapters ? " · " + e.chapters : ""}</button>` : ""}</div>`).join("")}</div><p class="pl-fine">${v.preview ? "Testers can play every quest now." : ""}</p>`)}</div>`;
+    wireCommon(body);
+  }
+
+  // ── the year in review: a story of cards, one at a time ──
+  // Each card has its own palette and picture (inline SVG and CSS, play.css .py-*), the last one a poster to save.
+  async function drawYear(body) {
+    const R = (k) => (fnv("plyc" + k) % 1000) / 1000, C = ["#ffd23f", "#ff7ad9", "#7af0ff", "#a5e05b", "#ffffff", "#ff9a3c"];
+    const bits = Array.from({ length: 28 }, (_, k) => `<i style="left:${(R(k) * 100).toFixed(1)}%;top:${(R(k + 40) * 100).toFixed(1)}%;--c:${C[k % C.length]};--r:${Math.round(R(k + 80) * 180)}deg;--d:-${(R(k + 120) * 3).toFixed(2)}s"></i>`).join("");
+    body.innerHTML = card("pl-yearcard", `<div class="pl-year-sky" aria-hidden="true">${bits}</div><div class="pl-year-hero"><div class="pl-year-big num">2026</div><div class="pl-year-txt"><span class="pl-year-k">OnlineQuiz Presents</span><h2>Your 2026 in Quizbowl</h2><p>Your year, one card at a time. Your best category, your earliest buzz, your longest streak and a poster to share.</p></div><button type="button" class="btn btn-primary pl-year-go" id="pl-year-go">${ic("play", 14)}Watch it</button></div>`);
+    body.querySelector("#pl-year-go").onclick = () => openYear();
+  }
+  async function openYear() {
+    let w; try { w = await api("wrapped"); } catch (e) { w = { error: errText(e) }; }
+    if (!w || w.error || w.empty || !(w.t && w.t.heard)) { confirmDialog((w && w.error) || "There's nothing to show yet. Practice some tossups and come back.", () => {}, { yes: "OK", noCancel: true }); return; }
+    const name = (Account.user && (Account.user.displayName || Account.user.handle)) || "You";
+    const best = (w.cats || [])[0];
+    const hours = Array.isArray(w.hours) && w.hours.length === 24 ? w.hours : Array(24).fill(0);
+    const hourMax = Math.max(1, ...hours), peak = hours.indexOf(Math.max(...hours));
+    const when = peak < 5 ? "a night owl" : peak < 12 ? "an early bird" : peak < 17 ? "an afternoon player" : "an evening player";
+    const sky = peak < 5 || peak >= 21 ? "night" : peak < 12 ? "morn" : peak < 17 ? "noon" : "eve";
+    const peakAt = new Date(Date.UTC(2026, 0, 1, peak)).toLocaleTimeString(undefined, { hour: "numeric", timeZone: "UTC" });
+    const lv = P.me && P.me.level ? P.me.level : null;
+    const plural = (n, one, many) => `${fmt(n)} ${n === 1 ? one : many}`;
+    // the pictures: every position seeded, so a card looks the same each time it's shown
+    const R = (k) => (fnv("py" + k) % 100000) / 100000, pc = (v) => (v * 100).toFixed(2) + "%";
+    const art = (inner) => `<div class="py-art" aria-hidden="true">${inner}</div>`;
+    const K = (t) => `<div class="py-k">${t}</div>`;
+    const big = (v) => `<div class="py-huge num" data-count="${v || 0}" style="--n:${fmt(v).length}">0</div>`;
+    const CONF = ["#ffd23f", "#ff5fa2", "#5ce1ff", "#a5e05b", "#ffffff", "#ff9a3c", "#b18cff"];
+    const stars = (n, s0, top) => Array.from({ length: n }, (_, k) => `<i class="py-star" style="left:${pc(R(s0 + k))};top:${pc(R(s0 + 300 + k) * top)};--s:${(1 + R(s0 + 600 + k) * 2).toFixed(1)}px;--d:-${(R(s0 + 900 + k) * 3).toFixed(2)}s"></i>`).join("");
+    const confetti = (n, s0) => Array.from({ length: n }, (_, k) => `<i class="py-conf" style="left:${pc(R(s0 + k))};--y:${(R(s0 + 200 + k) * 100).toFixed(1)};--c:${CONF[k % CONF.length]};--r:${Math.round(R(s0 + 400 + k) * 360)}deg;--dx:${Math.round((R(s0 + 600 + k) - 0.5) * 140)}px;--t:${(6 + R(s0 + 800 + k) * 6).toFixed(1)}s;--d:-${(R(s0 + 1000 + k) * 12).toFixed(2)}s;--w:${Math.round(7 + R(s0 + 1200 + k) * 7)}px"></i>`).join("");
+    // the opening: fireworks over a city at night
+    const burst = (x, y, z, c, c2, d, cls) => {
+      let a1 = "", a2 = "";
+      for (let k = 0; k < 18; k++) { const a = (k / 18) * Math.PI * 2, cs = Math.cos(a), sn = Math.sin(a); a1 += `<line x1="${(50 + cs * 16).toFixed(1)}" y1="${(50 + sn * 16).toFixed(1)}" x2="${(50 + cs * 41).toFixed(1)}" y2="${(50 + sn * 41).toFixed(1)}"/><circle cx="${(50 + cs * 46).toFixed(1)}" cy="${(50 + sn * 46).toFixed(1)}" r="1.7"/>`; }
+      for (let k = 0; k < 12; k++) { const a = ((k + 0.5) / 12) * Math.PI * 2, cs = Math.cos(a), sn = Math.sin(a); a2 += `<line x1="${(50 + cs * 5).toFixed(1)}" y1="${(50 + sn * 5).toFixed(1)}" x2="${(50 + cs * 24).toFixed(1)}" y2="${(50 + sn * 24).toFixed(1)}"/>`; }
+      return `<svg class="py-fw ${cls || ""}" viewBox="0 0 100 100" style="left:${x}%;top:${y}%;--z:${z};--c:${c};--c2:${c2};--d:${d}s"><g class="a">${a1}</g><g class="b">${a2}</g></svg>`;
+    };
+    let city = "", cx0 = 0;
+    for (let k = 0; cx0 < 1200; k++) {
+      const bw = 34 + R(3000 + k) * 56, bh = 26 + R(3100 + k) * (k % 5 === 2 ? 110 : 64);
+      city += `<rect x="${cx0.toFixed(0)}" y="${(150 - bh).toFixed(0)}" width="${bw.toFixed(0)}" height="${bh.toFixed(0)}"/>`;
+      for (let j = 0; j < 5; j++) if (R(3200 + k * 7 + j) < 0.45) city += `<rect class="win" x="${(cx0 + 6 + R(3300 + k * 7 + j) * (bw - 16)).toFixed(0)}" y="${(150 - bh + 8 + R(3400 + k * 7 + j) * Math.max(4, bh - 20)).toFixed(0)}" width="5" height="7"/>`;
+      cx0 += bw + 3;
+    }
+    // tossups heard: cards raining down and landing in piles
+    const CATC = ["Literature", "History", "Science", "Fine Arts", "Geography", "Mythology", "Pop Culture", "Philosophy", "Social Science"].map(rootColor);
+    const tu = (cls, st, k) => `<i class="py-tu ${cls}" style="${st};--c:${CATC[k % CATC.length]}"><b></b><span></span><span></span><span></span></i>`;
+    let rain = "", piles = "";
+    for (let k = 0; k < 14; k++) rain += tu("rain", `left:${pc(k % 2 ? 0.66 + R(1500 + k) * 0.3 : R(1500 + k) * 0.28)};--y:${(R(1520 + k) * 100).toFixed(1)};--t:${(5 + R(1540 + k) * 4).toFixed(1)}s;--d:-${(R(1560 + k) * 9).toFixed(2)}s;--r:${Math.round((R(1580 + k) - 0.5) * 40)}deg;--spin:${Math.round((R(1600 + k) - 0.5) * 220)}deg`, k);
+    [[12, 7], [50, 6], [88, 7]].forEach(([px, n], p) => { for (let k = 0; k < n; k++) piles += tu("pile", `left:${px}%;--b:${k * 9};--jx:${Math.round((R(1700 + p * 10 + k) - 0.5) * 16)}px;--r:${((R(1750 + p * 10 + k) - 0.5) * 18).toFixed(1)}deg;--d:${(0.1 + p * 0.12 + k * 0.1).toFixed(2)}s`, p * 3 + k); });
+    // powers: gold lightning and sparks
+    const bolt = (cls, st) => `<svg class="py-bolt ${cls}" style="${st}" viewBox="0 0 100 160"><path d="M62 2 L14 92 L45 92 L30 158 L88 58 L56 58 L76 2 Z"/></svg>`;
+    let sparks = ""; for (let k = 0; k < 26; k++) sparks += `<i class="py-spark" style="--a:${(k * 360 / 26 + R(1800 + k) * 8).toFixed(1)}deg;--r:${Math.round(130 + R(1830 + k) * 170)}px;--l:${Math.round(30 + R(1860 + k) * 60)}px;--d:${(0.15 + R(1890 + k) * 2).toFixed(2)}s"></i>`;
+    // the answer you powered most: a stage, curtains drawn back, one spotlight
+    const curt = (side) => `<svg class="py-curtain ${side}" viewBox="0 0 200 1000" preserveAspectRatio="none"><defs><linearGradient id="pyg-fold-${side}" x1="0" x2="36" y1="0" y2="0" gradientUnits="userSpaceOnUse" spreadMethod="repeat"><stop offset="0" stop-color="#4a0511"/><stop offset=".42" stop-color="#a5142b"/><stop offset=".6" stop-color="#d22a44"/><stop offset="1" stop-color="#4a0511"/></linearGradient></defs><g${side === "r" ? ' transform="translate(200 0) scale(-1 1)"' : ""}><path d="M0 0 H200 C170 250 98 430 76 540 C94 700 134 860 172 1000 H0 Z" fill="url(#pyg-fold-${side})"/><path d="M56 522 C76 510 100 520 104 538 C92 556 66 556 52 546 Z" fill="#e9b949"/></g></svg>`;
+    let scal = "M0 0 H1200 V58"; for (let k = 24; k > 0; k--) scal += ` Q${((k - 0.5) * 50).toFixed(0)} 90 ${((k - 1) * 50).toFixed(0)} 58`;
+    const valance = `<svg class="py-valance" viewBox="0 0 1200 90" preserveAspectRatio="none"><path d="${scal} Z" fill="#8a0f25"/><path d="${scal.replace("M0 0 H1200 V58", "M1200 58")}" fill="none" stroke="#e9b949" stroke-width="3" vector-effect="non-scaling-stroke"/></svg>`;
+    // the earliest buzz: the words up to the buzz, and a buzzer
+    const buzzer = `<div class="py-buzzer">${[0, 1, 2].map((k) => `<i class="py-ring" style="--k:${k}"></i>`).join("")}<svg viewBox="0 0 200 140"><defs><linearGradient id="pyg-red" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff7070"/><stop offset="1" stop-color="#c8001f"/></linearGradient><linearGradient id="pyg-base" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="#151a21"/><stop offset=".5" stop-color="#3b4552"/><stop offset="1" stop-color="#151a21"/></linearGradient></defs><ellipse cx="100" cy="120" rx="88" ry="19" fill="#081014" opacity=".6"/><rect x="12" y="94" width="176" height="24" fill="url(#pyg-base)"/><ellipse cx="100" cy="118" rx="88" ry="19" fill="#151a21" opacity="0"/><ellipse cx="100" cy="94" rx="88" ry="19" fill="#4a5563"/><ellipse cx="100" cy="94" rx="66" ry="14" fill="#232a33"/><g class="py-btop"><rect x="38" y="62" width="124" height="30" fill="#9a0018"/><ellipse cx="100" cy="92" rx="62" ry="14" fill="#9a0018"/><ellipse cx="100" cy="62" rx="62" ry="14" fill="url(#pyg-red)"/><ellipse cx="80" cy="58" rx="20" ry="4.5" fill="#fff" opacity=".4"/></g></svg></div>`;
+    // the longest streak: a flame, embers, and the days lighting up
+    const FL = "M50 2 C58 24 74 36 82 52 C92 70 94 86 89 101 C83 118 68 128 50 128 C32 128 17 118 11 101 C6 86 10 70 20 58 C22 72 29 80 38 82 C32 62 37 40 45 26 C47 20 49 12 50 2 Z";
+    const flame = `<div class="py-flame" aria-hidden="true"><svg viewBox="0 0 100 130"><path class="py-fl o" d="${FL}"/><g transform="translate(50 128) scale(.72) translate(-50 -128)"><path class="py-fl m" d="${FL}"/></g><g transform="translate(50 128) scale(.44) translate(-50 -128)"><path class="py-fl i" d="${FL}"/></g></svg></div>`;
+    let embers = ""; for (let k = 0; k < 24; k++) embers += `<i class="py-ember" style="left:${pc(R(2300 + k))};--y:${(R(2320 + k) * 90).toFixed(1)};--s:${(2 + R(2340 + k) * 4).toFixed(1)}px;--t:${(4 + R(2360 + k) * 5).toFixed(1)}s;--d:-${(R(2380 + k) * 9).toFixed(2)}s;--dx:${Math.round((R(2400 + k) - 0.5) * 80)}px"></i>`;
+    const nT = w.best > 7 ? 14 : 7, litN = Math.min(w.best || 0, nT);
+    const days = Array.from({ length: nT }, (_, k) => `<span class="py-day${k < litN ? " on" : ""}" style="--d:${(0.55 + k * (nT > 7 ? 0.065 : 0.1)).toFixed(2)}s"><b>${k === nT - 1 && w.best > nT ? "+" + (w.best - nT + 1) : k + 1}</b></span>`).join("");
+    // when you play: the day as an arc, midnight to noon to midnight, a bar for each hour
+    const AX = 300, AY = 318, R0 = 148, LL = 118;
+    const hue = (h) => Math.round((230 + 175 * Math.sin((Math.PI * (h + 0.5)) / 24)) % 360);
+    const ptA = (h, r) => { const a = Math.PI - (h * Math.PI) / 24; return [AX + Math.cos(a) * r, AY - Math.sin(a) * r]; };
+    const arcBars = hours.map((n, h) => { const [x1, y1] = ptA(h + 0.5, R0), [x2, y2] = ptA(h + 0.5, R0 + 5 + (LL - 5) * (n / hourMax)); return `<line${h === peak ? ' class="pk"' : ""} x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" pathLength="1" style="--c:hsl(${hue(h)} 92% 68%);--d:${h * 28}ms"/>`; }).join("");
+    const arcLab = [[6, "6 AM"], [12, "Noon"], [18, "6 PM"]].map(([h, t]) => { const [x, y] = ptA(h, R0 - 28); return `<text x="${x.toFixed(1)}" y="${(y + 6).toFixed(1)}">${t}</text>`; }).join("") + [AX - R0 + 6, AX + R0 - 6].map((x) => `<text x="${x}" y="${AY + 42}">12 AM</text>`).join("");
+    const sunAt = (x, y, r) => `<g class="py-sun"><circle cx="${x}" cy="${y}" r="${r}"/>${Array.from({ length: 8 }, (_, k) => { const a = (k * Math.PI) / 4; return `<line x1="${(x + Math.cos(a) * r * 1.35).toFixed(1)}" y1="${(y + Math.sin(a) * r * 1.35).toFixed(1)}" x2="${(x + Math.cos(a) * r * 1.8).toFixed(1)}" y2="${(y + Math.sin(a) * r * 1.8).toFixed(1)}"/>`; }).join("")}</g>`;
+    const moonAt = (x, y, r) => `<path class="py-moon" d="M${(x + r * 0.35).toFixed(1)} ${(y - r * 0.94).toFixed(1)} A${r} ${r} 0 1 0 ${(x + r * 0.35).toFixed(1)} ${(y + r * 0.94).toFixed(1)} A${r} ${r} 0 0 1 ${(x + r * 0.35).toFixed(1)} ${(y - r * 0.94).toFixed(1)} Z"/>`;
+    const arcSvg = `<svg viewBox="0 40 600 325"><line class="py-hz" x1="8" y1="${AY + 14}" x2="592" y2="${AY + 14}"/><path class="py-trk" d="M${AX - R0 + 12} ${AY} A${R0 - 12} ${R0 - 12} 0 0 1 ${AX + R0 - 12} ${AY}"/>${arcBars}${arcLab}${sky === "night" || sky === "eve" ? moonAt(AX - 6, AY - 52, 34) : sunAt(AX, AY - 52, 24)}</svg>`;
+    // the poster on the last card (savePicture draws it again, from what's on the page)
+    const tint = (hex, t) => { const m = /^#?([0-9a-f]{6})$/i.exec(String(hex || "")); if (!m) return hex; const n = parseInt(m[1], 16), f = (c) => Math.round(c + (255 - c) * t); return `rgb(${f(n >> 16)}, ${f((n >> 8) & 255)}, ${f(n & 255)})`; };
+    const tiles = [["Powers", fmt(w.t.pw || 0), "#ffd23f"], ["Best category", best ? catName(best.c) : "Everything", best ? rootColor(best.c) : "#ffffff"], ["Longest streak", plural(w.best || 0, "day", "days"), "#ff8a3d"], lv ? ["Level", String(lv.level), lv.tier != null ? tierColor(lv.tier) : "#7af0ff"] : ["Right answers", fmt(w.t.cor || 0), "#7af0ff"]];
+    const wide = w.top && w.top.answer ? ["The answer I powered most", w.top.answer, "#ff8fd0"] : lv ? ["Right answers", fmt(w.t.cor || 0), "#7af0ff"] : ["Days played", fmt(w.days || 0), "#a5e05b"];
+    const tileH = ([l, v, c], cls) => `<div class="py-stile${cls || ""}" data-box><i class="py-sbar" data-box style="background:${c}"></i><span class="py-stl" data-t>${H(l)}</span><b class="py-stv" data-t data-fit${cls ? " data-wrap" : ""} style="color:${tint(c, 0.2)}">${H(v)}</b></div>`;
+    let deco = "";
+    for (let k = 0; k < 22; k++) { const zone = k < 14 ? [0.5, 0.97, 0.22, 0.44] : [0.55, 0.95, 0.925, 0.97], dx = zone[0] + R(2600 + k) * (zone[1] - zone[0]), dy = zone[2] + R(2630 + k) * (zone[3] - zone[2]), dot = k % 3 === 0, z = dot ? 0.9 + R(2660 + k) * 0.9 : 1.2 + R(2660 + k) * 1.4; deco += `<i class="py-sd${dot ? " dot" : ""}" data-deco="${dot ? "dot" : "rect"}" data-r="${dot ? 0 : Math.round(R(2690 + k) * 180)}" style="left:${pc(dx)};top:${pc(dy)};width:${z.toFixed(2)}cqw;height:${(dot ? z : z * 0.42).toFixed(2)}cqw;background:${CONF[k % CONF.length]};--r:${dot ? 0 : Math.round(R(2690 + k) * 180)}deg"></i>`; }
+    const poster = `<div class="py-share" id="py-share"><span class="py-sghost" data-ghost aria-hidden="true">2026</span>${deco}<div class="py-sin"><div class="py-stop"><span class="py-sbrand" data-t>OnlineQuiz</span><span class="py-syr" data-t>2026</span></div><div class="py-stitle" data-t data-fit>My Year in Quizbowl</div><div class="py-sname" data-t data-fit>${H(name)}</div><div class="py-shero"><div class="py-snum num" data-t data-fit data-glow>${fmt(w.t.heard)}</div><div class="py-slab" data-t>tossups heard</div></div><div class="py-sgrid">${tiles.map((t) => tileH(t)).join("")}</div>${tileH(wide, " wide")}<div class="py-sfoot"><span data-t>OnlineQuiz.net</span></div></div></div>`;
+    const pages = [
+      { cls: "y0", art: art(stars(70, 0, 0.72) + burst(15, 22, "clamp(130px, 22vw, 270px)", "#ffd23f", "#ff5fa2", 0) + burst(85, 17, "clamp(120px, 20vw, 250px)", "#5ce1ff", "#ffffff", 0.5) + burst(76, 60, "clamp(90px, 15vw, 190px)", "#ff5fa2", "#ffd23f", 1.1, "lo") + burst(22, 62, "clamp(90px, 14vw, 180px)", "#a5e05b", "#5ce1ff", 1.6, "lo") + burst(50, 9, "clamp(80px, 12vw, 160px)", "#ff9a3c", "#ffffff", 2.1) + confetti(34, 100) + `<svg class="py-city" viewBox="0 0 1200 150" preserveAspectRatio="xMidYMax slice">${city}</svg>`),
+        html: K("OnlineQuiz Presents") + `<div class="py-huge num" data-count="2026" data-from="2000" data-plain="1" style="--n:4">2000</div><div class="py-t">${H(name)}, here's your year in quizbowl.</div>` },
+      { cls: "y1", art: art(rain + piles), html: K("You Heard") + big(w.t.heard) + `<div class="py-t">${w.t.heard === 1 ? "tossup" : "tossups"} this year, over ${plural(w.days || 0, "day", "days")}.</div>` },
+      { cls: "y2", art: art(`<div class="py-flash"></div>` + bolt("main", "") + bolt("sm", "left:13%;top:22%;--o:.55;--rot:-14deg") + bolt("sm", "left:87%;top:74%;--o:.45;--rot:18deg") + sparks),
+        html: K("You Powered") + big(w.t.pw || 0) + `<div class="py-t">${w.t.pw === 1 ? "tossup" : "tossups"} before the power mark, and got ${fmt(w.t.cor || 0)} right in all.</div>${w.t.neg ? `<div class="py-s">And yes, ${plural(w.t.neg, "neg", "negs")}. Everyone has them.</div>` : ""}` },
+      best ? (() => {
+        const top5 = (w.cats || []).slice(0, 5), mx = Math.max(1, best.cor || 1);
+        const blobs = top5.map((c, k) => `<i class="py-blob" style="--c:${rootColor(c.c)};left:${pc(R(2000 + k))};top:${pc(R(2010 + k))};--z:${Math.round(40 + R(2020 + k) * 30)}vmax;--d:-${(R(2030 + k) * 8).toFixed(1)}s"></i>`).join("");
+        const rows = top5.map((c, k) => `<div class="py-crow${k === 0 ? " top" : ""}" style="--c:${rootColor(c.c)};--w:${Math.max(6, Math.round((100 * (c.cor || 0)) / mx))}%;--d:${(0.45 + k * 0.12).toFixed(2)}s"><span class="py-ctrack"><i></i><em>${H(catName(c.c))}</em></span><b class="num">${fmt(c.cor || 0)}</b></div>`).join("");
+        return { cls: "y3", style: `--cc:${rootColor(best.c)}`, art: art(blobs + `<div class="py-stripes"></div>`), html: K("Your Best Category") + `<div class="py-big">${H(catName(best.c))}</div><div class="py-t">${plural(best.cor || 0, "tossup", "tossups")} right, more than any other category.</div><div class="py-cbars">${rows}</div>` };
+      })() : null,
+      w.top ? (() => {
+        const a = String(w.top.answer || ""), lw = Math.max(4, ...a.split(/\s+/).map((s) => s.length)), tl = Math.max(8, a.length);
+        return { cls: "y4", art: art(`<div class="py-beam"></div><div class="py-floor"></div><div class="py-pool"></div>${curt("l")}${curt("r")}${valance}`), html: K("The Answer You Powered Most") + `<div class="py-big py-ans" style="--lw:${lw};--tl:${tl}">${H(a)}</div><div class="py-t">${w.top.n === 1 ? "Powered once" : "Powered " + fmt(w.top.n) + " times"}. You know it cold.</div>` };
+      })() : null,
+      w.earliest && w.earliest.answer ? (() => {
+        const b = Math.max(0, w.earliest.b | 0);
+        // (the question's own words when the server sends them, else numbered word chips)
+        const words = Array.isArray(w.earliest.words) ? w.earliest.words.map(String) : w.earliest.text ? strip(w.earliest.text).split(/\s+/).filter(Boolean) : null;
+        const idx = b <= 5 ? Array.from({ length: b }, (_, k) => k) : [0, -1, b - 3, b - 2, b - 1];
+        idx.push(b); for (let k = 1; k <= 3; k++) idx.push(b + k);
+        const chips = idx.map((k, n) => {
+          const d = (0.3 + n * 0.09 + (k === b ? 0.15 : 0)).toFixed(2);
+          if (k < 0) return `<span class="py-chip gap" style="--d:${d}s">…</span>`;
+          const word = words && words[k] ? H(words[k]) : "", st = k < b ? "read" : k === b ? "lit" : "next";
+          return `<span class="py-chip ${st}${k === b + 3 ? " n3" : ""}" style="--d:${d}s;--w:${word || k <= b ? 0 : 1 + Math.round(R(2100 + k) * 3)}">${word || (k <= b ? k + 1 : "")}${k === b ? "<em>Buzz!</em>" : ""}</span>`;
+        }).join("");
+        return { cls: "y5", art: art(buzzer), html: K("Your Earliest Buzz") + `<div class="py-huge num" style="--n:${String(b + 1).length + 3}"><small>Word</small>${b + 1}</div><div class="py-chips">${chips}</div><div class="py-t">on ${H(w.earliest.answer)}. That's early.</div>` };
+      })() : null,
+      { cls: "y6", art: art(embers), html: K("Your Longest Streak") + flame + big(w.best) + `<div class="py-t">${w.best === 1 ? "day, and every streak starts with one." : "days in a row."}</div><div class="py-days">${days}</div>${w.topDay ? `<div class="py-s">Your biggest day was ${new Date(w.topDay.date + "T12:00:00Z").toLocaleDateString(undefined, { month: "long", day: "numeric" }).replace(/ /g, "\u00a0")}, with ${plural(w.topDay.n, "question", "questions")}.</div>` : ""}` },
+      { cls: "y7 " + sky, art: art(sky === "night" || sky === "eve" ? stars(60, 4000, sky === "eve" ? 0.4 : 0.8) : ""), html: K("When You Play") + `<div class="py-arc">${arcSvg}</div><div class="py-huge num" style="--n:${peakAt.length}">${H(peakAt)}</div><div class="py-t">Your busiest hour. You're ${when}.</div>` },
+      lv ? (() => {
+        const tc = lv.tier != null ? tierColor(lv.tier) : "#ffd23f", ls = String(lv.level);
+        let edge = ""; for (let k = 0; k < 72; k++) { const a = (k / 72) * Math.PI * 2, r = k % 2 ? 87 : 93; edge += `${k ? "L" : "M"}${(100 + Math.cos(a) * r).toFixed(1)} ${(98 + Math.sin(a) * r).toFixed(1)} `; }
+        const sparkle = (k) => `<svg class="py-twk" viewBox="0 0 24 24" style="left:${pc(0.08 + R(2500 + k) * 0.84)};top:${pc(0.1 + R(2520 + k) * 0.8)};--z:${Math.round(12 + R(2540 + k) * 22)}px;--d:-${(R(2560 + k) * 3).toFixed(2)}s"><path d="M12 0 L14.2 9.8 L24 12 L14.2 14.2 L12 24 L9.8 14.2 L0 12 L9.8 9.8 Z"/></svg>`;
+        const medal = `<div class="py-medal" style="--n:${ls.length}"><svg viewBox="0 0 200 250"><defs><linearGradient id="pyg-gold" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#fff4b8"/><stop offset=".45" stop-color="#f5c542"/><stop offset="1" stop-color="#9a6100"/></linearGradient><linearGradient id="pyg-gold2" x1="1" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff1a0"/><stop offset=".5" stop-color="#e2a925"/><stop offset="1" stop-color="#b57800"/></linearGradient><radialGradient id="pyg-disc" cx=".38" cy=".3" r=".85"><stop offset="0" style="stop-color:color-mix(in srgb, var(--tc) 70%, #fff)"/><stop offset=".55" style="stop-color:var(--tc)"/><stop offset="1" style="stop-color:color-mix(in srgb, var(--tc) 45%, #000)"/></radialGradient></defs><path d="M58 146 L97 156 L80 246 L65 228 L44 240 Z" style="fill:color-mix(in srgb, var(--tc) 80%, #000)"/><path d="M142 146 L103 156 L120 246 L135 228 L156 240 Z" style="fill:color-mix(in srgb, var(--tc) 55%, #000)"/><path d="${edge}Z" fill="url(#pyg-gold)"/><circle cx="100" cy="98" r="79" fill="url(#pyg-gold2)"/><circle cx="100" cy="98" r="67" fill="url(#pyg-disc)"/><circle cx="100" cy="98" r="60" fill="none" stroke="rgba(255,255,255,.45)" stroke-width="1.5" stroke-dasharray="2 4"/></svg><div class="py-shine"></div><div class="py-medal-n"><small>Level</small><b class="num">${H(ls)}</b></div></div>`;
+        return { cls: "y8", style: `--tc:${tc}`, art: art(`<div class="py-rays"></div>` + Array.from({ length: 9 }, (_, k) => sparkle(k)).join("")), html: K("You Reached") + medal + `<div class="py-t">with ${fmt(w.xp)} XP.</div>` };
+      })() : null,
+      { cls: "y9", share: true, art: art(stars(40, 5000, 1) + confetti(18, 5200)), html: K("Your 2026") + poster + `<div class="py-actions"><button type="button" class="btn py-save" id="py-save">${ic("download", 15)}Save as a picture</button><button type="button" class="btn py-again" id="py-again">Watch again</button></div>` },
+    ].filter(Boolean);
+    const el = document.createElement("div");
+    const reduce = reduceMotion();
+    el.className = "py-ovl" + (reduce ? " rm" : ""); el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-label", "Your 2026 in Quizbowl");
+    el.innerHTML = `<div class="py-bars-top">${pages.map(() => "<i><b></b></i>").join("")}</div><div class="py-brandtop">OnlineQuiz<span>Your 2026</span></div><button type="button" class="py-x" aria-label="Close">${ic("x", 18)}</button><div class="py-stage"></div><button type="button" class="py-nav prev" aria-label="Back"></button><button type="button" class="py-nav next" aria-label="Next"></button>`;
+    document.body.appendChild(el);
+    const stage = el.querySelector(".py-stage"), segs = [...el.querySelectorAll(".py-bars-top i")];
+    let i = -1, timer = 0;
+    // the poster's words: each on one line (the wide tile's on two at most, a little smaller), made smaller until they fit
+    const fitPoster = (root) => root.querySelectorAll("[data-fit]").forEach((n) => {
+      const fs = () => parseFloat(getComputedStyle(n).fontSize), over = () => n.scrollWidth > n.clientWidth + 1;
+      if (!n.hasAttribute("data-wrap")) { if (over()) n.style.fontSize = ((fs() * n.clientWidth) / n.scrollWidth * 0.98).toFixed(2) + "px"; return; }
+      const lines = () => Math.round(n.offsetHeight / parseFloat(getComputedStyle(n).lineHeight));
+      if (lines() < 2 && !over()) return;
+      n.style.fontSize = Math.min(fs(), root.clientWidth * 0.04).toFixed(2) + "px";
+      for (let k = 0; k < 40 && (lines() > 2 || over()); k++) n.style.fontSize = (fs() * 0.94).toFixed(2) + "px";
+    });
+    const show = (k) => {
+      if (k < 0) k = 0; if (k >= pages.length) { close(); return; }
+      i = k; clearTimeout(timer);
+      const p = pages[i];
+      stage.className = "py-stage " + p.cls;
+      stage.setAttribute("style", p.style || "");
+      stage.innerHTML = `${p.art || ""}<div class="py-card">${p.html}</div>`;
+      segs.forEach((s, j) => { s.className = j < i ? "done" : j === i ? (p.share ? "now held" : "now") : ""; });
+      stage.querySelectorAll("[data-count]").forEach((n) => countUp(n, Number(n.dataset.count) || 0, reduce, Number(n.dataset.from) || 0, n.dataset.plain === "1"));
+      if (p.share) {
+        const ps = stage.querySelector("#py-share"); fitPoster(ps);
+        stage.querySelector("#py-save").onclick = () => savePicture(w, name, best, lv, ps);
+        stage.querySelector("#py-again").onclick = () => show(0);
+      } else timer = setTimeout(() => show(i + 1), 6000);
+    };
+    const close = () => { clearTimeout(timer); document.removeEventListener("keydown", onKey, true); animateRemove(el); };
+    const onKey = (e) => { if (e.key === "Escape") { e.preventDefault(); close(); } else if (e.key === "ArrowRight" || e.key === " ") { e.preventDefault(); show(i + 1); } else if (e.key === "ArrowLeft") { e.preventDefault(); show(i - 1); } };
+    document.addEventListener("keydown", onKey, true);
+    el.querySelector(".py-x").onclick = close;
+    el.querySelector(".py-nav.prev").onclick = () => show(i - 1);
+    el.querySelector(".py-nav.next").onclick = () => show(i + 1);
+    show(0);
+  }
+  // a number counting up to its value (a year counts from `from`, written without a thousands comma)
+  function countUp(el, to, instant, from, plain) {
+    const f = plain ? (n) => String(n) : fmt, a = from || 0;
+    if (instant || to <= a) { el.textContent = f(to); return; }
+    const t0 = performance.now(), dur = 1200;
+    const step = (t) => { const k = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - k, 3); el.textContent = f(Math.round(a + (to - a) * e)); if (k < 1 && el.isConnected) requestAnimationFrame(step); };
+    el.textContent = f(a); requestAnimationFrame(step);
+  }
+  // the picture to share: 1080 × 1350, the poster on the last card drawn again. The background (play.css .py-share)
+  // is repeated here; every word, tile and piece of confetti is read off the page, where it sits and how it looks.
+  async function savePicture(w, name, best, lv, poster) {
+    poster = poster || document.getElementById("py-share"); if (!poster || !poster.offsetWidth) return;
+    try { await document.fonts.ready; } catch (e) {}
+    const W = 1080, Hh = 1350, S = W / poster.offsetWidth, c = document.createElement("canvas"); c.width = W; c.height = Hh;
+    const x = c.getContext("2d");
+    const rr = (X, Y, w2, h2, r) => { r = Math.max(0, Math.min(r, w2 / 2, h2 / 2)); x.beginPath(); x.moveTo(X + r, Y); x.arcTo(X + w2, Y, X + w2, Y + h2, r); x.arcTo(X + w2, Y + h2, X, Y + h2, r); x.arcTo(X, Y + h2, X, Y, r); x.arcTo(X, Y, X + w2, Y, r); x.closePath(); };
+    const off = (n) => { let X = 0, Y = 0; for (let e = n; e && e !== poster; e = e.offsetParent) { X += e.offsetLeft; Y += e.offsetTop; if (e.offsetParent && e.offsetParent !== poster) { X += e.offsetParent.clientLeft; Y += e.offsetParent.clientTop; } } return { x: X * S, y: Y * S, w: n.offsetWidth * S, h: n.offsetHeight * S }; };
+    // the background: a 155° gradient and two glows
+    const a = (155 * Math.PI) / 180, dx = Math.sin(a), dy = -Math.cos(a), len = Math.abs(W * dx) + Math.abs(Hh * dy);
+    const g = x.createLinearGradient(W / 2 - (dx * len) / 2, Hh / 2 - (dy * len) / 2, W / 2 + (dx * len) / 2, Hh / 2 + (dy * len) / 2);
+    [[0, "#1d0d5c"], [0.42, "#5f1a8c"], [0.78, "#c42d6c"], [1, "#ff8f4a"]].forEach(([o, col]) => g.addColorStop(o, col));
+    x.fillStyle = g; x.fillRect(0, 0, W, Hh);
+    const glow = (gx, gy, r, rgb, al) => { const q = x.createRadialGradient(gx, gy, 0, gx, gy, r); q.addColorStop(0, `rgba(${rgb},${al})`); q.addColorStop(1, `rgba(${rgb},0)`); x.fillStyle = q; x.fillRect(0, 0, W, Hh); };
+    glow(W * 0.88, Hh * 0.06, W * 0.62, "255,210,63", 0.38); glow(0, Hh, W * 0.7, "80,200,255", 0.28);
+    const cs = (n) => getComputedStyle(n);
+    const font = (st, px) => `${st.fontWeight} ${px}px ${st.fontFamily}`;
+    // the big 2026 behind, drawn as an outline
+    poster.querySelectorAll("[data-ghost]").forEach((n) => {
+      const st = cs(n), o = off(n), px = parseFloat(st.fontSize) * S; x.font = font(st, px);
+      try { x.letterSpacing = (parseFloat(st.letterSpacing) || 0) * S + "px"; } catch (e) {}
+      const m = x.measureText(n.textContent), lh = parseFloat(st.lineHeight) * S || px;
+      x.strokeStyle = st.webkitTextStrokeColor || "rgba(255,255,255,0.2)"; x.lineWidth = (parseFloat(st.webkitTextStrokeWidth) || 1) * S;
+      x.textBaseline = "alphabetic"; x.textAlign = "left"; x.strokeText(n.textContent, o.x, o.y + (lh - (m.fontBoundingBoxAscent + m.fontBoundingBoxDescent)) / 2 + m.fontBoundingBoxAscent);
+    });
+    try { x.letterSpacing = "0px"; } catch (e) {}
+    // the confetti
+    poster.querySelectorAll("[data-deco]").forEach((n) => {
+      const o = off(n), st = cs(n); x.save(); x.translate(o.x + o.w / 2, o.y + o.h / 2); x.rotate(((Number(n.dataset.r) || 0) * Math.PI) / 180); x.fillStyle = st.backgroundColor;
+      if (n.dataset.deco === "dot") { x.beginPath(); x.arc(0, 0, o.w / 2, 0, Math.PI * 2); x.fill(); } else { rr(-o.w / 2, -o.h / 2, o.w, o.h, 1.5); x.fill(); }
+      x.restore();
+    });
+    // the tiles
+    poster.querySelectorAll("[data-box]").forEach((n) => {
+      const o = off(n), st = cs(n), r = parseFloat(st.borderTopLeftRadius) * S || 0, bw = (parseFloat(st.borderTopWidth) || 0) * S;
+      rr(o.x, o.y, o.w, o.h, r); x.fillStyle = st.backgroundColor; x.fill();
+      if (bw > 0) { rr(o.x + bw / 2, o.y + bw / 2, o.w - bw, o.h - bw, Math.max(0, r - bw / 2)); x.strokeStyle = st.borderTopColor; x.lineWidth = bw; x.stroke(); }
+    });
+    // the words, each on its line, in its own type, size and colour
+    poster.querySelectorAll("[data-t]").forEach((n) => {
+      const st = cs(n), o = off(n), px = parseFloat(st.fontSize) * S, t = n.textContent;
+      const pl = (parseFloat(st.paddingLeft) || 0) * S, pr = (parseFloat(st.paddingRight) || 0) * S, pt = (parseFloat(st.paddingTop) || 0) * S;
+      x.font = font(st, px); try { x.letterSpacing = (parseFloat(st.letterSpacing) || 0) * S + "px"; } catch (e) {}
+      const m = x.measureText(t), A = m.fontBoundingBoxAscent, D = m.fontBoundingBoxDescent, lh = st.lineHeight === "normal" ? A + D : parseFloat(st.lineHeight) * S;
+      const al = st.textAlign === "center" ? "center" : st.textAlign === "right" || st.textAlign === "end" ? "right" : "left";
+      const tx = al === "center" ? o.x + o.w / 2 : al === "right" ? o.x + o.w - pr : o.x + pl;
+      x.textAlign = al; x.textBaseline = "alphabetic"; x.fillStyle = st.color;
+      if (n.hasAttribute("data-glow")) { x.shadowColor = "rgba(255,190,60,0.55)"; x.shadowBlur = 0.06 * W; }
+      const room = Math.max(10, o.w - pl - pr + 2), lines = [];
+      if (n.hasAttribute("data-wrap")) { for (const wd of t.split(/\s+/)) { const ln = lines.length ? lines[lines.length - 1] + " " + wd : wd; if (lines.length && x.measureText(ln).width <= room) lines[lines.length - 1] = ln; else lines.push(wd); } } else lines.push(t);
+      lines.forEach((ln, k) => x.fillText(ln, tx, o.y + pt + k * lh + (lh - (A + D)) / 2 + A, room));
+      x.shadowColor = "transparent"; x.shadowBlur = 0;
+    });
+    c.toBlob((b) => { if (!b) return; const a2 = document.createElement("a"); a2.href = URL.createObjectURL(b); a2.download = "my-2026-in-quizbowl.png"; document.body.appendChild(a2); a2.click(); setTimeout(() => { URL.revokeObjectURL(a2.href); a2.remove(); }, 1000); }, "image/png");
+  }
+
+  function wireCommon(el) {
+    el.querySelectorAll("[data-pl-quest]").forEach((b) => b.addEventListener("click", (e) => { e.stopPropagation(); const n = b.dataset.plCh ? Number(b.dataset.plCh) : null; go("quest", { questId: b.dataset.plQuest, chapterN: n }); }));
+    el.querySelectorAll(".pl-chlist [data-pl-ch]").forEach((b) => b.addEventListener("click", () => go("quest", { questId: P.questId, chapterN: Number(b.dataset.plCh) })));
+    el.querySelectorAll(".pl-map.mini .mp-stop:not(.shut)").forEach((g) => { const act = () => { P.stop = Number(g.dataset.plStop); go("quest", { questId: "xmas", chapterN: null }); }; g.addEventListener("click", act); g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); act(); } }); });
+    el.querySelectorAll("[data-pl-mail]").forEach((b) => b.addEventListener("click", () => goEvent("mail")));
+    el.querySelectorAll("[data-pl-hunt]").forEach((b) => b.addEventListener("click", () => goEvent("hunt")));
+    el.querySelectorAll("[data-pl-evrpage]").forEach((b) => b.addEventListener("click", () => goEvent("evr")));
+    el.querySelectorAll("[data-pl-go]").forEach((b) => b.addEventListener("click", () => { const t = b.dataset.plGo; if (document.querySelector("#games-screen.active")) goTab(t); else goEvent(t === "mail" || t === "evr" || t === "passport" ? t : "quest"); }));
+  }
+
+  // ── the top bar's level chip, and the Christmas home: the tug of war and the signs to each game ──
+  function paintTopChip() {
+    const b = document.getElementById("tb-games"); if (!b) return;
+    const n = b.querySelector(".tb-lv");
+    if (n) n.hidden = true;   // (15.168: no level number by Games in the top bar; the user asked for it gone)
+  }
+  const SIGNS = [["quest", "Santa's Quest", "map", "Quest"], ["mail", "Santa's Mailroom", "mail", "Mailroom"], ["evr", "Elves vs Reindeer", "flag", "Tug of War"]];
+  // (15.169) before the account is known, a browser whose last visit was a tester's (html.games-on from index.html)
+  const early = () => { if (!document.documentElement.classList.contains("games-on")) return false; try { return !Account.known; } catch (e) { return true; } };
+  // the tug of war's scores, kept from the last look so it draws with the page and is brought up to date after
+  const TOW_KEY = "qb-evr-home";
+  let towAsk = null;
+  function towPaint(tow, v) {
+    const t = v.totals, tot = (t.elves || 0) + (t.reindeer || 0), lean = tot ? Math.max(-1, Math.min(1, (t.elves / tot - 0.5) * 8)) : 0, k = lean.toFixed(2);
+    const flip = v.side === "reindeer";   // (your side on the left: ropeScene)
+    if (tow.dataset.k !== k + (flip ? "r" : "")) {   // the figures are drawn again only when the knot moves (their sway would start over)
+      tow.dataset.k = k + (flip ? "r" : "");
+      const d = { ...v, totals: { elves: t.elves || 0, reindeer: t.reindeer || 0 } };
+      tow.innerHTML = cardTow(d, true) + cardTow(d, false) + (flip ? `<span class="pl-tow-n e">${DEER(16)}Reindeer <b class="num"></b></span><span class="pl-tow-n r"><b class="num"></b> Elves${ELF(16)}</span>`
+        : `<span class="pl-tow-n e">${ELF(16)}Elves <b class="num"></b></span><span class="pl-tow-n r"><b class="num"></b> Reindeer${DEER(16)}</span>`);
+    }
+    const [bl, bR] = tow.querySelectorAll(".pl-tow-n b"), num = (x) => (x == null ? "" : fmt(x));
+    bl.textContent = num(flip ? t.reindeer : t.elves); bR.textContent = num(flip ? t.elves : t.reindeer);
+    if (v.side) {
+      tow.title = `Elves vs Reindeer, ${fmt(t.elves)} to ${fmt(t.reindeer)}. You're on the ${v.side === "elves" ? "Elves" : "Reindeer"}.`;
+      tow.setAttribute("aria-label", tow.title);
+    }
+  }
+  // the Christmas home scrolls only when it has to: the sleigh's lane at the top (up to 100 pixels) gives up what the
+  // page needs to stand clear of the signs, before the page scrolls (it scrolled on a Mac where everything fit)
+  function fitHome(home) {
+    const hi = home && home.querySelector(".home-inner"); if (!hi) return;
+    if (!home.querySelector(".pl-floor") || innerWidth <= 760) { hi.style.removeProperty("--pl-top"); return; }
+    const kids = [...hi.children].filter((e) => e.getClientRects().length); if (!kids.length) return;
+    const content = kids[kids.length - 1].getBoundingClientRect().bottom - kids[0].getBoundingClientRect().top;
+    const top = Math.round(Math.max(16, Math.min(100, hi.clientHeight - content - 100))) + "px";
+    if (hi.style.getPropertyValue("--pl-top") !== top) hi.style.setProperty("--pl-top", top);
+  }
+  function fitWatch(home) {
+    const hi = home.querySelector(".home-inner"); if (!hi || hi._plFit || typeof ResizeObserver !== "function") return;
+    hi._plFit = new ResizeObserver(() => fitHome(home));
+    hi._plFit.observe(hi); for (const k of hi.children) hi._plFit.observe(k);
+  }
+  async function onAdvent(adv) {
+    if (!(on() || early()) || !adv) return;
+    huntWatch();
+    const home = adv.closest("#title-screen") || document.getElementById("title-screen");
+    // the signs, standing in a snowy floor along the bottom of the home (in front of the page, which gets room to scroll
+    // clear of it): three posts side by side, or on a phone one post with the three planks
+    if (home && !home.querySelector(".pl-floor")) {
+      home.querySelectorAll(".pl-signs").forEach((x) => x.remove());
+      const f = document.createElement("nav");
+      f.className = "xm-deco pl-floor"; f.setAttribute("aria-label", "Christmas games");
+      const plank = (k, t, i2, short, n) => `<button type="button" class="pl-sign ${n % 2 ? "r" : "l"}" data-pl-sign="${k}" aria-label="${H(t)}" style="--t:${[-2, 1.5, -1][n]}deg">${icx(i2, 15)}<span class="pl-sign-t">${t}</span><span class="pl-sign-s">${short}</span></button>`;
+      f.innerHTML = `<svg class="pl-drift" viewBox="0 0 1200 60" preserveAspectRatio="none" aria-hidden="true"><path d="M0 60V34C70 18 140 30 230 24S400 10 520 22 700 32 800 20 980 12 1080 26 1170 22 1200 28V60Z"/></svg>` +
+        `<div class="pl-signrow">${SIGNS.map(([k, t, i2, short], n) => `<span class="pl-signpost">${plank(k, t, i2, short, n)}<span class="pl-stick" aria-hidden="true"></span></span>`).join("")}</div>` +
+        // the home's policy links, written on the snow (the page's own footer would sit behind the signs)
+        `<footer class="pl-floor-links" aria-label="Policies and contact">${(home.querySelector(".home-foot") || { innerHTML: "" }).innerHTML}</footer>`;
+      home.appendChild(f); home.classList.add("pl-floored");
+      f.querySelectorAll("[data-pl-sign]").forEach((b) => b.onclick = () => goEvent(b.dataset.plSign));
+    }
+    // the tug of war on top of the two cards: the elves stand on Play, the reindeer on Question database, the rope across
+    // the gap (on a phone the cards stack, so both teams stand on Play); clicking it opens the game
+    // (15.169) drawn at once, from the last scores seen (the page used to come up, then the teams popped in and pushed
+    // the cards down); the room for it is kept from the first paint (play.css, html.games-on)
+    document.querySelectorAll(".pl-evr-homecard, .pl-tow").forEach((x) => x.remove());
+    const cards = home && home.querySelector(".home-cards");
+    if (!cards) return;
+    let tow = cards.querySelector(".pl-cardtow");
+    if (!tow) {
+      tow = document.createElement("div"); tow.className = "xm-deco pl-cardtow"; tow.setAttribute("role", "link"); tow.tabIndex = 0;
+      cards.appendChild(tow); cards.classList.add("pl-towed");
+      tow.addEventListener("click", () => goEvent("evr")); tow.addEventListener("keydown", (e) => { if (e.key === "Enter") goEvent("evr"); });
+      let last = null; try { last = JSON.parse(localStorage.getItem(TOW_KEY) || "null"); } catch (e) {}
+      towPaint(tow, last && last.totals ? last : { totals: { elves: null, reindeer: null } });
+    }
+    fitWatch(home); fitHome(home);
+    if (!towAsk) towAsk = api("evr").finally(() => setTimeout(() => { towAsk = null; }, 2000));
+    let v = null; try { v = await towAsk; } catch (e) { v = null; }
+    if (!v || !tow.isConnected) return;
+    try { localStorage.setItem(TOW_KEY, JSON.stringify({ totals: v.totals, side: v.side })); } catch (e) {}
+    towPaint(tow, v);
+  }
+  // the home's decorations, clicked: where each one goes (after its own little show)
+  // (15.168: none any more. Clicking the presents opened the mailroom when the user only meant to play with them; the
+  // signs and the tug of war are the way in)
+  const DECOR_GO = {};
+  function decorGo(k) { if (!on() || !DECOR_GO[k]) return false; setTimeout(() => goEvent(DECOR_GO[k]), 650); return true; }
+
+  // ── one-day briefings: on Krampus night and the longest night, a short read on the day's topic (once a day) ──
+  const BRIEFS = [
+    { id: "krampus-2026", m: 11, d: 5, title: "Krampus night", search: "Krampus", paras: [
+      "<b>Krampus</b> is a horned, goat-like figure from the folklore of the Alps, in Austria, Bavaria and the lands around them.",
+      "He comes on <b>Krampusnacht</b>, the night of December 5, the eve of the feast of <b>Saint Nicholas</b>. Nicholas brings treats to good children, and Krampus punishes bad ones with bundles of birch sticks called <b>ruten</b>, then carries them off in a sack or basket.",
+      "Towns hold a <b>Krampuslauf</b>, a run of people in carved wooden masks, fur suits and heavy cowbells. A hundred years ago people mailed each other <b>Krampuskarten</b>, greeting cards with his picture.",
+      "Saint Nicholas has other dark companions too, like <b>Knecht Ruprecht</b> in Germany and <b>Zwarte Piet</b> in the Netherlands."] },
+    { id: "solstice-2026", m: 11, d: 21, title: "The longest night", search: "winter solstice", paras: [
+      "Today is the <b>winter solstice</b>, the shortest day and longest night of the year in the Northern Hemisphere.",
+      "It comes when the North Pole leans farthest from the Sun, about 23.4 degrees, so at noon the Sun stands straight over the <b>Tropic of Capricorn</b>.",
+      "At <b>Newgrange</b> in Ireland, a passage tomb older than Stonehenge, the rising sun shines down a long passage into the inner chamber for a few days around the solstice. <b>Stonehenge</b> lines up with the solstice sunset.",
+      "Romans kept <b>Saturnalia</b> in mid December and Norse peoples kept <b>Yule</b>. In Iran families stay up through <b>Yalda Night</b>, eating pomegranates and reading the poet <b>Hafez</b>."] },
+  ];
+  function briefNow() {
+    if (!on()) return;
+    const d = new Date(), b = BRIEFS.find((x) => x.m === d.getMonth() && x.d === d.getDate() && d.getFullYear() === 2026); if (!b) return;
+    if (!document.querySelector("#title-screen.active") || document.querySelector(".qb-overlay")) return;
+    try { if (localStorage.getItem("qb-brief-" + b.id)) return; localStorage.setItem("qb-brief-" + b.id, "1"); } catch (e) { if (P._briefed) return; }
+    P._briefed = true;
+    openBrief(b);
+  }
+  function openBrief(b) {
+    const m = modal("pl-brief", `<div class="settings-modal tp-modal pl-briefbox" tabindex="-1"><div class="modal-head"><span class="pl-brief-ic">${b.id.startsWith("krampus") ? KRAMPUS : MOON}</span><div><h2>${H(b.title)}</h2><span class="pl-sub">${new Date(2026, b.m, b.d).toLocaleDateString(undefined, { month: "long", day: "numeric" })}</span></div><span class="spacer"></span><button type="button" class="btn btn-ghost btn-icon" data-close aria-label="Close">${ic("x", 16)}</button></div>
+      <div class="achd-body pl-brief">${b.paras.map((p) => `<p>${p}</p>`).join("")}</div>
+      <div class="modal-foot"><button type="button" class="btn" data-close>Close</button><span class="spacer"></span><button type="button" class="btn btn-primary" id="pl-brief-q">${ic("search", 14)}Questions on ${H(b.search)}</button></div></div>`, { label: b.title });
+    m.el.querySelector("#pl-brief-q").onclick = () => { m.close(); try { searchDatabase({ query: b.search, field: "all", qtype: "tossup" }); } catch (e) { goTo("db-search"); } };
+  }
+  const KRAMPUS = `<svg width="34" height="34" viewBox="0 0 40 40" aria-hidden="true"><path d="M10 14C6 8 6 3 9 1c0 5 2 8 5 10M30 14c4-6 4-11 1-13 0 5-2 8-5 10" fill="none" stroke="#c9b48a" stroke-width="2.6" stroke-linecap="round"/><path d="M20 10c-8 0-12 6-12 13 0 9 6 15 12 15s12-6 12-15c0-7-4-13-12-13z" fill="#5a2a1d"/><circle cx="15" cy="21" r="2.2" fill="#ffd56b"/><circle cx="25" cy="21" r="2.2" fill="#ffd56b"/><path d="M17 29q3 9 6 0" fill="#e23d48"/></svg>`;
+  const MOON = `<svg width="34" height="34" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="17" fill="#13284a"/><path d="M25 8a12 12 0 1 0 6 21A14 14 0 0 1 25 8z" fill="#fff3c4"/><circle cx="9" cy="10" r="1.2" fill="#fff"/><circle cx="31" cy="30" r="1" fill="#fff"/><circle cx="11" cy="31" r="0.9" fill="#fff"/></svg>`;
+
+  // ── the hot streak: right tossups in a row in your own practice; a flame by the score from 5 ──
+  function ownPractice() { try { return state.practiceKind === "own" || !state.practiceKind; } catch (e) { return false; } }
+  function paintRun() {
+    if (!on()) return;
+    const host = document.querySelector("#live-stats .sb-head"); if (!host) return;
+    let f = host.querySelector(".pl-fire");
+    if (P.run < 5) { f?.remove(); return; }
+    if (!f) { f = document.createElement("span"); f.className = "pl-fire"; host.appendChild(f); }
+    f.className = "pl-fire" + (P.run >= 20 ? " xl" : P.run >= 10 ? " lg" : "");
+    f.innerHTML = `<svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5c1.2 4.2 6 5.6 6 11a6 6 0 0 1-12 0c0-3.2 1.8-4.6 2.4-7.4 1.2 1.3 2 2.2 3.2 2.5.3-2 .4-3.9.4-6.1z" fill="#ff7a2f"/><path d="M12 12.5c.5 1.8 2.6 2.4 2.6 4.6a2.6 2.6 0 0 1-5.2 0c0-1.3.8-2 1.1-3.1.5.5.9.9 1.3 1 .1-.8.2-1.6.2-2.5z" fill="#ffd23f"/></svg><span class="num">${P.run}</span> in a row`;
+    f.title = P.run + " right in a row" + (P.best ? ", your best is " + Math.max(P.best, P.run) : "");
+    if (P.run === 5 || P.run === 10 || P.run === 20) { f.classList.remove("pop"); void f.offsetWidth; f.classList.add("pop"); }
+  }
+  function noteRun(right) {
+    if (!on() || !ownPractice()) return;
+    P.run = right ? P.run + 1 : 0;
+    paintRun();
+    if (right && P.run > P.best && P.run >= 5) { P.best = P.run; clearTimeout(P._runT); P._runT = setTimeout(() => post("run", { best: P.best }).catch(() => {}), 1500); }
+  }
+
+  // ── the session's XP tally when it ends ──
+  function sessionXp() {
+    let tu = 0, pw = 0, bp = 0;
+    try {
+      for (const h of [...((state.histories && state.histories.tossups) || []), ...((state.histories && state.histories.bonuses) || [])]) {
+        if (h.type === "tossup" && h.correct) { tu++; if (h.isPower) pw++; }
+        else if (h.type === "bonus") bp += Number(h.partsCorrect != null ? h.partsCorrect : h.bonus_parts_correct || 0) || (Array.isArray(h.parts) ? h.parts.filter((p) => p && p.correct).length : 0);
+      }
+    } catch (e) {}
+    return { tu, pw, bp, xp: tu * 10 + pw * 5 + bp * 5 };
+  }
+  async function showTally(s) {
+    if (!s || !s.xp) return;
+    const before = P.me && P.me.level ? P.me.level : null;
+    let me = null; try { await new Promise((r) => setTimeout(r, 1200)); me = await loadMe(true); } catch (e) { me = null; }
+    const after = me && me.level ? me.level : null, up = before && after && after.level > before.level;
+    const el = document.createElement("div");
+    el.className = "qb-overlay review-ovl ach-ovl"; el.id = "pl-tally";
+    el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-labelledby", "pl-tally-h");
+    const rows = [[s.tu + " right", s.tu * 10], [s.pw + " " + (s.pw === 1 ? "power" : "powers"), s.pw * 5], [s.bp + " bonus " + (s.bp === 1 ? "part" : "parts"), s.bp * 5]].filter((r) => r[1] > 0);
+    const pct0 = before ? (100 * before.into) / before.need : 0, pct1 = after ? (up ? 100 : (100 * after.into) / after.need) : pct0;
+    el.innerHTML = `<div class="settings-modal tp-modal td-modal pl-tallybox" tabindex="-1"><div class="achd-body td-body">
+        ${up ? `<span class="pl-lvup">${levelChip(after, true)}</span><h2 id="pl-tally-h">Level ${after.level}</h2>` : `<h2 id="pl-tally-h">Session XP</h2>`}
+        <div class="pl-tally">${rows.map((r, i) => `<div class="pl-trow" style="--d:${i * 260}ms"><span>${H(r[0])}</span><b class="num">+${fmt(r[1])}</b></div>`).join("")}<div class="pl-trow tot" style="--d:${rows.length * 260}ms"><span>This session</span><b class="num">+${fmt(s.xp)} XP</b></div></div>
+        ${after ? `<div class="pl-tbar">${levelChip(after)}<span class="pl-bar lg"><i style="width:${pct0}%;--c:${tierColor(after.tier)}" data-to="${pct1}"></i></span></div><p class="pl-sub num">${fmt(after.into)} / ${fmt(after.need)} XP to level ${after.level + 1}</p>` : ""}
+      </div><div class="modal-foot"><span class="spacer"></span><button type="button" class="btn btn-primary" id="pl-tally-ok">Done</button></div></div>`;
+    document.body.appendChild(el);
+    const close = () => { document.removeEventListener("keydown", onKey, true); animateRemove(el); };
+    const onKey = (e) => { if (e.key === "Escape" || e.key === "Enter") { e.preventDefault(); e.stopPropagation(); close(); } };
+    document.addEventListener("keydown", onKey, true);
+    el.querySelector("#pl-tally-ok").onclick = close;
+    const bi = el.querySelector(".pl-tbar i"); if (bi) setTimeout(() => { bi.style.width = bi.dataset.to + "%"; }, rows.length * 260 + 300);
+    try { (up ? Sound.achievement : Sound.correct)?.(); } catch (e) {}
+    try { el.querySelector("#pl-tally-ok").focus({ preventScroll: true }); } catch (e) {}
+  }
+
+  // ── events from the reader and the app ──
+  if (window.QB && typeof window.QB.on === "function") {
+    window.QB.on("session:start", () => { if (P.game && P.game.over) P.game = null; P.run = 0; paintRun(); P.session = { at: Date.now() }; if (on() && !P.me) loadMe().then((d) => { P.best = Math.max(P.best, d.run || 0); }).catch(() => {}); });
+    window.QB.on("answer:result", (e) => {
+      const G = P.game;
+      if (G && !G.over && e && e.result && e.type === "tossup") { G.me += Number(e.result.points) || 0; G.n++; G.repaint && G.repaint(); if (G.n >= G.len) setTimeout(() => gauntletDone(G), 900); }
+      if (e && e.type === "tossup" && e.result) noteRun(!!e.result.correct);
+    });
+    window.QB.on("question:dead", (e) => {
+      const G = P.game;
+      if (G && !G.over) { if (e && e.by === G.bot.name && G.cur) { G.them += G.cur.pts; } G.n++; G.repaint && G.repaint(); if (G.n >= G.len) setTimeout(() => gauntletDone(G), 900); }
+      noteRun(false);
+    });
+    window.QB.on("question:render", (e) => { const G = P.game; if (G && !G.over && e && e.question) { G.cur = botPlan(G.bot, e.question); G.repaint && G.repaint(); } huntScanSoon(); });
+    window.QB.on("session:end", () => {
+      paintRun();
+      if (!on() || !ownPractice() || P.game) return;
+      const s = sessionXp(); if (s.xp >= 10) setTimeout(() => showTally(s), 300);
+    });
+    window.QB.on("screen:change", () => { if (!on()) return; huntWatch(); if (Date.now() - HUNT.at > 5 * 60e3) huntLoad().then(huntScanSoon); else huntScanSoon(); setTimeout(briefNow, 900); });
+  }
+
+  // a level next to a name (leaderboards, friends): the server sends { level, tier } with the row
+  const chipFor = (l) => (on() && l ? levelChip(l) : "");
+  const endGame = () => { if (P.game) { P.game.over = true; P.game = null; } };
+  // signed in as a tester: start watching for the hunt, and the day's briefing
+  const started = () => { if (!on()) return; huntWatch(); setTimeout(briefNow, 1200); };
+  // (2026-11-29) three of a side's pullers, for What's New's "You've Been Recruited" box (tutorial.js)
+  const recruitArt = (side) => side === "elves"
+    ? `<svg class="tw-svg" viewBox="28 0 152 96" aria-hidden="true"><path d="M28 92h152" stroke="var(--line-strong)" stroke-width="2"/>${elfFig(54, 0)}${elfFig(104, 0.15)}${elfFig(154, 0.3)}</svg>`
+    : `<svg class="tw-svg" viewBox="420 0 170 96" aria-hidden="true"><path d="M420 92h170" stroke="var(--line-strong)" stroke-width="2"/>${deerFig(452, 0.1, true)}${deerFig(502, 0.25)}${deerFig(552, 0.4)}</svg>`;
+  window.QBPlay = { recruitArt, open, webPath, questsAfterAnswer, drawYou: (el) => (el ? drawYou(el).catch(() => { el.innerHTML = ""; }) : null), render, customQ, isCustom, onAdvent, chipFor, levelChip, loadMe, paintTopChip, evrHtml, endGame, goEvent, decorGo, friendsMoments, started, huntScan: huntScanSoon, openBrief: (id) => { const b = BRIEFS.find((x) => x.id === id); if (b) openBrief(b); } };
+})();
+
+
+;/* ── tutorial.js (bundled by build-update) ── */
+// (15.169) "New to quizbowl?": a welcome the first time someone opens the website in a browser, and the top bar's
+// lightbulb any time after. Three parts: a tour of the site (a spotlight on each part of the home and the top bar,
+// step by step), how quizbowl is played, and how to study for it. Testers only for now (the games feature,
+// canUseGames). Plain script, loaded after play.js and before app.js; it calls app.js's helpers only when opened.
+(() => {
+  const KEY = "qb-newbie-v1";
+  // Only people new from now on get the welcome by itself: a browser that had nothing of the site's before (index.html's
+  // QB_FRESH, read before any script wrote) and, when signed in, an account made after it came in. Everyone who was
+  // already here keeps it on the lightbulb only. Decided on the first load that runs this ("due" or "1").
+  const SINCE = 1795608000000;   // 2026-11-25
+  try { if (localStorage.getItem(KEY) == null) localStorage.setItem(KEY, window.QB_FRESH === true ? "due" : "1"); } catch (e) {}
+  const on =() => { try { return typeof canUseGames === "function" && canUseGames(); } catch (e) { return false; } };
+  const H = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const icon = (n, s) => { try { return ic(n, s); } catch (e) { return ""; } };
+  const BULB = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/></svg>';
+
+  // ── (2026-11-28; the user: "i want a what is quizbowl section as well, replacement of how to play") what quizbowl is:
+  // each part a picture first and a line or two ──
+  const ROOT_C = { Literature: "#bc8cff", History: "#f0b44c", Science: "#58a6ff", "Fine Arts": "#ff8fb1", Religion: "#7ee0c3", Mythology: "#c9a26b", Philosophy: "#9fb3ff", "Social Science": "#ffa657", Geography: "#56d364", Other: "#8b949e" };
+  const COMES = [["Literature", 20], ["History", 20], ["Science", 20], ["Fine Arts", 13], ["Religion", 5], ["Mythology", 5], ["Philosophy", 5], ["Social Science", 5], ["Geography", 4], ["Other", 3]];
+  const SCENE = `<svg class="tq-scene" viewBox="0 16 520 116" aria-hidden="true">
+    <rect class="s-floor" x="10" y="118" width="500" height="10" rx="5"/>
+    <rect class="s-desk" x="30" y="84" width="170" height="20" rx="6"/><rect class="s-desk" x="320" y="84" width="170" height="20" rx="6"/>
+    ${[0, 1, 2, 3].map((k) => `<circle class="s-head a" cx="${52 + k * 42}" cy="62" r="12"/><path class="s-body a" d="M${38 + k * 42} 84a14 13 0 0 1 28 0z"/><circle class="s-buzz" cx="${52 + k * 42}" cy="94" r="4.5"/>`).join("")}
+    ${[0, 1, 2, 3].map((k) => `<circle class="s-head b" cx="${342 + k * 42}" cy="62" r="12"/><path class="s-body b" d="M${328 + k * 42} 84a14 13 0 0 1 28 0z"/><circle class="s-buzz" cx="${342 + k * 42}" cy="94" r="4.5"/>`).join("")}
+    <circle class="s-buzz on" cx="136" cy="94" r="4.5"/><circle class="s-ring" cx="136" cy="94" r="10"/>
+    <rect class="s-pod" x="236" y="66" width="48" height="52" rx="6"/><circle class="s-head m" cx="260" cy="40" r="12"/><path class="s-body m" d="M246 62a14 13 0 0 1 28 0z"/>
+    <rect class="s-paper" x="248" y="56" width="24" height="16" rx="2"/>
+    <path class="s-wave" d="M294 30q8 8 0 16M302 24q13 14 0 28"/>
+  </svg>`;
+  // a tossup as a pyramid (the user: "use a pyramid but make it look clean"): the hardest clue at the narrow top, known to
+  // few, down to the giveaway that everyone knows; the power mark between the middle and the easier clues
+  const PYR = [["Hard clues", "Only experts know"], ["Middle clues", "Strong players buzz"], ["Easier clues", "Most players know"], ["Giveaway", "For 10 points, name this…"]];
+  const tossupLine = () => {
+    const ax = 120, top = 8, bot = 196, hw = 112, w = (y) => ((y - top) / (bot - top)) * hw, step = (bot - top) / 4;
+    const bands = PYR.map(([t, sub], k) => {
+      const y0 = top + k * step + (k ? 2 : 0), y1 = top + (k + 1) * step - 2, cy = (y0 + y1) / 2;
+      return `<path class="tq-p${k + 1}" d="M${ax - w(y0)} ${y0}H${ax + w(y0)}L${ax + w(y1)} ${y1}H${ax - w(y1)}z"/>
+        <text class="tq-pt" x="262" y="${cy - 3}">${H(t)}</text><text class="tq-ps" x="262" y="${cy + 15}">${H(sub)}</text>`;
+    }).join("");
+    const pm = top + 2 * step;
+    return `<svg class="tq-pyr" viewBox="0 0 520 204" aria-label="A tossup goes from hard clues to a giveaway">${bands}
+      <path class="tq-pm-l" d="M${ax - w(pm) - 14} ${pm}H250"/><text class="tq-pm-t" x="${ax - w(pm) - 18}" y="${pm + 5}" text-anchor="end">(*)</text></svg>`;
+  };
+  // points (the user: "i know you mean 0 when unanswered, but its not clear"): four rows, each its number and when
+  const pointsLine = () => `<div class="tq-pts2">${[["p15", "+15", "Power", "Right, before the (*)"], ["p10", "+10", "Ten", "Right, after the (*)"], ["n5", "−5", "Neg", "Wrong while it's still being read"], ["p0", "0", "No points", "Wrong after the end, or no buzz"]]
+      .map(([c, n, t, w]) => `<div class="${c}"><b class="num">${n}</b><span><strong>${H(t)}</strong>${H(w)}</span></div>`).join("")}</div>`;
+  const bonusLine = () => `<div class="tq-bonus">${[1, 2, 3].map((n) => `<span><small>Part ${n}</small><b class="num">10</b></span>`).join('<i aria-hidden="true">+</i>')}<i aria-hidden="true">=</i><span class="tot"><small>Up to</small><b class="num">30</b></span></div>`;
+  const gameLine = () => `<div class="tq-game" aria-label="20 tossups, each with a bonus when answered">${Array.from({ length: 20 }, (_, i) => `<span class="${[2, 5, 6, 11, 15, 18].includes(i) ? "miss" : ""}"><i></i></span>`).join("")}</div>`;
+  // an answer line as the questions write it: the answer and an accept in bold underline, a prompt underlined only; each part
+  // named right under it, in its own color (the user: "not clear what the colors are")
+  const answerLine = () => `<div class="tq-ans2"><span class="tq-a say"><b><u>Jane Eyre</u></b><small>Say this</small></span> [accept <span class="tq-a ok"><b><u>Eyre</u></b><small>Also right</small></span>; prompt on <span class="tq-a pr"><u>Jane</u><small>Asked for more</small></span>]</div>`;
+  const comesLine = () => `<div class="tq-comes">${COMES.map(([n, w]) => `<div><span>${H(n)}</span><i style="--w:${w * 5}%;--c:${ROOT_C[n] || "#8b949e"}"></i></div>`).join("")}</div>`;
+  const QB = [
+    ["The Game", SCENE, "Two teams of four race to buzz in while a moderator reads."],
+    ["Tossups", tossupLine(), "A tossup starts with hard clues and ends with a giveaway. The sooner you buzz, the more you show you know."],
+    ["Points", pointsLine(), "Once you buzz, the reading stops and you answer alone."],
+    ["Bonuses", bonusLine(), "A right tossup earns your team a bonus of three parts. Your team talks them over, and the other team can't answer."],
+    ["A Game", gameLine(), "Usually 20 tossups, each with a bonus when someone gets it. More points at the end wins."],
+    ["Answer Lines", answerLine(), null],
+    ["What Comes Up", comesLine(), null],
+  ];
+  // ── how to study for it (each with the part of the site that helps) ──
+  const STUDY = [
+    ["Play a Lot of Questions", "Reading questions is the best way to learn what comes up. Start with easier sets and buzz on what you know.", "practice-tossups", "Play tossups"],
+    ["Learn from Every Miss", "Questions you miss or neg go to Review. Go through them again until you know the answers.", "review", "Open Review"],
+    ["Learn the Canon", "Some answers come up again and again. Frequency lists the most common answers in each category, so you know what to learn first.", "db-frequency", "See Frequency"],
+    ["Find Your Gaps", "Stats shows how you do in each category. Pick one where you're weak and study it for a week.", "stats", "Open Stats"],
+    ["Read Every Question on an Answer", "Search the database for an answer to see all its clues at once. The same clues come back in new questions.", "db-search", "Search"],
+    ["Study the Clues, Not Just the Answers", "Write down clue and answer pairs. Knowing that Thornfield Hall points to Jane Eyre is what makes you buzz early.", "db-starred", "Your starred questions"],
+    ["Play with Other People", "Multiplayer rooms and clubs let you practice buzzing against real players, which is a skill of its own.", "multiplayer", "Multiplayer"],
+    ["Add Study Plugins", "The Plugin Store has tools for studying. Flashcards turns your misses into cards, Keyword Frequency and Buzzwords show the clues that come up most for an answer, Fact Sheet gathers an answer's facts on one page, and Canon Tracker shows how much of each category you've covered.", "plugins", "Open the Plugin Store"],
+    ["Find Your Team's Gaps with a Diagnostic", "In Clubs, your team can take a diagnostic. Everyone plays a set drawn to match how often each category comes up at tournaments, and one report shows where the team is strong and what to study next.", "clubs", "Open Clubs"],
+    ["A Little Every Day", "Twenty minutes a day beats a long night once a week. Your streak keeps count.", null, null],
+  ];
+  // ── the tour: the home's parts and the top bar ──
+  const TOUR = [
+    ['[data-go="practice-tossups"]', "Tossups", "Read tossups word by word and buzz when you know the answer. Press Space to buzz."],
+    ['[data-go="practice-bonuses"]', "Bonuses", "Practice three-part bonuses at your own pace."],
+    ['[data-go="multiplayer"]', "Multiplayer", "Play live with friends or anyone online, with real buzzing."],
+    ["#menu-review", "Review", "Every question you miss waits here so you can learn it."],
+    ['#title-screen [data-go="stats"]', "Stats", "How you do in each category, with powers, negs and more."],
+    ['[data-go="db-search"]', "Search the Database", "Look up every question on an answer or a word."],
+    ['[data-go="db-frequency"]', "Frequency", "The answers that come up most, by category."],
+    ['[data-go="db-starred"]', "Starred", "Questions you saved to come back to."],
+    ["#tb-games", "Games", "Quests, events and challenges that earn XP."],
+    ["#tb-lessons", "Lessons", "Short lessons on the topics that come up most, each with a quiz."],
+    ["#tb-trials", "Trials", "Earn a badge in each category by passing its trials."],
+    ["#tb-clubs", "Clubs", "Join your school's team and practice together."],
+    ["#tb-leaderboards", "Leaderboards", "See how you stack up this week and all time."],
+    ["#tb-plugins", "Plugins", "Add extra tools like flashcards and a coach."],
+    ["#tb-profile", "Your Profile and Settings", "Your stats, badges and achievements, and Settings for how questions are read."],
+    ["#tb-tutorial", "This Guide", "Open it again any time from the lightbulb."],
+  ];
+
+  let ovl = null;
+  // (2026-11-30, the user: "for new users still show the welcome first, then if they havent seen it on their own by
+  // clicking, when they close the welcome pop up the whats new page") someone new: closing the welcome turns the window
+  // to What's New, once, while an announced entry is unseen (opening its tab marks it seen)
+  let thenNews = false;
+  function close(going) {
+    if (thenNews && ovl && !going) { thenNews = false; if (unseenNews().some((x) => x.announce)) { show("new"); return; } }
+    clearTimeout(demoTimer); if (!ovl) return; const el = ovl; ovl = null; document.removeEventListener("keydown", onKey, true); try { animateRemove(el); } catch (e) { el.remove(); } }
+  function onKey(e) { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); close(); } }
+  const PANES = [["welcome", "Welcome"], ["quizbowl", "What Is Quizbowl"], ["study", "How to Study"], ["new", "What's New"]];
+  // the welcome's cards: a picture for each, no words under them (the user: "i dont want descriptions here")
+  const ART = {
+    tour: `<svg viewBox="0 0 160 96" aria-hidden="true"><rect class="a-win" x="20" y="10" width="120" height="76" rx="10"/><path class="a-sep" d="M20 26h120"/><circle cx="31" cy="18" r="2.6" fill="#ff6159"/><circle cx="40" cy="18" r="2.6" fill="#ffbd2e"/><circle cx="49" cy="18" r="2.6" fill="#28c941"/>
+      <rect class="a-tile" x="30" y="34" width="46" height="18" rx="5"/><rect class="a-tile" x="84" y="34" width="46" height="18" rx="5"/><rect class="a-tile" x="30" y="58" width="46" height="18" rx="5"/><rect class="a-hi" x="84" y="58" width="46" height="18" rx="5"/>
+      <rect class="a-ring" x="79.5" y="53.5" width="55" height="27" rx="8"/><path class="a-cur" d="M114 66v19l5-5 4.4 8.6 3.6-1.8-4.4-8.6 7-.4z"/></svg>`,
+    quizbowl: `<svg viewBox="0 0 160 96" aria-hidden="true"><ellipse cx="80" cy="80" rx="42" ry="8" class="a-shadow"/><path d="M46 62v9a34 9 0 0 0 68 0v-9z" fill="#2d333b"/><ellipse cx="80" cy="62" rx="34" ry="9" fill="#46505c"/>
+      <path d="M57 62a23 21 0 0 1 46 0a23 6 0 0 1-46 0z" fill="#e5484d"/><ellipse cx="72" cy="50" rx="7" ry="4" fill="#fff" opacity=".5"/>
+      <path d="M40 38l-10-6M45 27l-6-9M120 38l10-6M115 27l6-9M80 24v-11" stroke="#f6c945" stroke-width="3.5" stroke-linecap="round" fill="none"/></svg>`,
+    study: `<svg viewBox="0 0 160 96" aria-hidden="true"><g transform="rotate(-8 80 52)"><rect class="a-card2" x="38" y="24" width="78" height="52" rx="8"/></g><rect class="a-win" x="46" y="28" width="78" height="52" rx="8"/>
+      <path class="a-line" d="M58 44h40M58 54h52M58 64h30"/><circle cx="122" cy="30" r="13" fill="#3fb173"/><path d="M116 30l4 4 8-8" stroke="#fff" stroke-width="3.2" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+  };
+  function paneHtml(k) {
+    if (k === "quizbowl") return `<h3 class="tut-h">What Is Quizbowl</h3>${QB.map(([h, pic, t]) => `<section class="tq-sec"><h4>${H(h)}</h4>${pic}${t ? `<p>${H(t)}</p>` : ""}</section>`).join("")}
+      <div class="tut-cta"><button type="button" class="btn btn-primary" data-tut-go="practice-tossups">${icon("play", 15)}Try some tossups</button><button type="button" class="btn" data-tut-pane="study">How to study${icon("right", 14)}</button></div>`;
+    if (k === "study") return `<h3 class="tut-h">How to Study for Quizbowl</h3><ol class="tut-steps">${STUDY.map(([h, t, go, label], i) => `<li><span class="tut-n num">${i + 1}</span><div><b>${H(h)}</b><p>${H(t)}</p>${go ? `<button type="button" class="btn btn-sm" data-tut-go="${go}">${H(label)}${icon("right", 13)}</button>` : ""}</div></li>`).join("")}</ol>`;
+    if (k === "new") return newsHtml();
+    return `<div class="tut-hero">
+        <div class="tut-hero-l">
+          <span class="tut-kicker">${BULB}New to Quizbowl?</span>
+          <h3 class="tut-hero-h">Welcome to OnlineQuiz</h3>
+          <p>Practice the buzzer game, learn what comes up, and get a little faster every day.</p>
+          <div class="tut-hero-cta"><button type="button" class="btn btn-primary" data-tut-go="practice-tossups">${icon("play", 15)}Play a tossup</button></div>
+        </div>
+        <div class="tut-demo" aria-hidden="true">${demoHtml()}</div>
+      </div>
+      <div class="tut-choices">
+        <button type="button" class="tut-choice c1" data-tut-tour><span class="tut-art">${ART.tour}</span><b>Tour the Site${icon("right", 16)}</b></button>
+        <button type="button" class="tut-choice c2" data-tut-pane="quizbowl"><span class="tut-art">${ART.quizbowl}</span><b>What Is Quizbowl${icon("right", 16)}</b></button>
+        <button type="button" class="tut-choice c3" data-tut-pane="study"><span class="tut-art">${ART.study}</span><b>How to Study${icon("right", 16)}</b></button>
+      </div>
+      <p class="tut-foot">${BULB}Open this again any time from the lightbulb at the top.</p>`;
+  }
+  // ── the welcome's tossup: a real one from the home page's wall each time (its words up to a buzz before the power mark,
+  // then its answer typed for +15), Jane Eyre when the wall has none yet (the user: "would also be cool if this read
+  // different tossups each time") ──
+  const DEMO_CH = 0.03, demoSeen = new Set();   // (letter by letter, as the reader reads: the user, 2026-11-28)
+  function demoPick() {
+    let pool = [];
+    try { if (typeof HB !== "undefined") pool = [...HB.fresh, ...HB.pool]; } catch (e) {}
+    pool = pool.filter((c) => c && c.pre && c.ans && !demoSeen.has(c.id) && c.pre.split(/\s+/).length >= 16 && c.ans.length <= 26 && !/[<>]/.test(c.pre));
+    if (!pool.length && demoSeen.size) { demoSeen.clear(); return demoPick(); }
+    if (!pool.length) return { words: "At Lowood School, this character befriends the pious Helen Burns, who dies of consumption. As a governess at Thornfield Hall".split(" "), ans: "Jane Eyre" };
+    const c = pool[Math.floor(Math.random() * pool.length)]; demoSeen.add(c.id);
+    const w = c.pre.split(/\s+/).filter(Boolean);
+    return { words: w.slice(0, Math.min(w.length, 22)), ans: c.ans };
+  }
+  let demoNow = null;
+  function demoHtml() {
+    const d = demoNow = demoPick();
+    const text = d.words.join(" "), chars = [...text].map((ch, i) => `<span class="tut-c" style="--i:${i}">${H(ch)}</span>`).join("");
+    const t = d.t = text.length * DEMO_CH, n = Math.max(1, d.ans.length);
+    return `<div class="tut-demo-in" style="--t:${t.toFixed(2)}s;--n:${n}"><div class="tut-demo-k"><span class="tut-chip">Tossup</span><span class="tut-buzz">Buzz</span></div>
+      <p class="tut-demo-q">${chars} <span class="buzz-mark tut-bz">(#)</span></p>
+      <div class="tut-demo-a"><span class="tut-demo-box"><span class="tut-type" style="--steps:${n}">${H(d.ans)}</span></span><span class="tut-pts num">+15</span></div></div>`;
+  }
+  // ── What's New (the user: "add a whats new tab to talk about new things ... on dec 1 it will talk about christmas events.
+  // allow testers to preview that already ... make the whats new thing pop up when theres an update and i request you to
+  // send out a whats new"). An entry shows from `from`; testers see it before as a preview. One with `announce` opens by
+  // itself once (this browser keeps what it has shown, qb-news-seen); newest first. To send one out: add it here with
+  // announce: true and today's `from`, then deploy ──
+  const NEWS = [
+    { id: "xmas-2026", from: Date.UTC(2026, 11, 1, 8), date: "December 1", title: "Christmas on OnlineQuiz", art: "xmas", announce: true, items: [
+      ["book", "Santa's Quest", "Twenty-four days of stories, a new stop on Santa's route every day.", ["quest", "xmas"]],
+      ["mail", "Santa's Mailroom", "Kids forgot what their present is called. Work it out and ship it.", ["mail"]],
+      ["flag", "Elves vs Reindeer", "Everything you play helps your side pull the rope all month.", ["evr"]],
+      ["sparkle", "Presents in Practice", "One tossup in eight is a present. Power it to win it.", null],
+    ] },
+  ];
+  const SEEN_KEY = "qb-news-seen";
+  const seenNews = () => { try { return new Set(JSON.parse(localStorage.getItem(SEEN_KEY) || "[]")); } catch (e) { return new Set(); } };
+  const markSeen = (ids) => { try { const s = seenNews(); ids.forEach((i) => s.add(i)); localStorage.setItem(SEEN_KEY, JSON.stringify([...s].slice(-50))); } catch (e) {} };
+  const liveNews = () => NEWS.filter((n) => Date.now() >= n.from);
+  const shownNews = () => NEWS.filter((n) => Date.now() >= n.from || on());   // (testers: the ones still to come, as previews)
+  const unseenNews = () => { const s = seenNews(); return liveNews().filter((n) => !s.has(n.id)); };
+  const NEWS_ART = {
+    xmas: `<svg viewBox="0 0 900 150" aria-hidden="true"><defs><linearGradient id="tnw-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#132f4f"/><stop offset="1" stop-color="#2c6a92"/></linearGradient></defs>
+      <rect width="900" height="150" fill="url(#tnw-sky)"/>${Array.from({ length: 46 }, (_, i) => `<circle cx="${(i * 197) % 900}" cy="${8 + ((i * 53) % 100)}" r="${1 + (i % 3) * 0.7}" fill="#fff" opacity="${0.5 + (i % 4) * 0.12}"/>`).join("")}
+      <circle cx="790" cy="34" r="18" fill="#fdf3c4"/>
+      %SLEIGH%
+      <path d="M0 118q120-34 260-6t300 0 340-10v48H0z" fill="#dce9f5"/><path d="M0 132q160-22 330 2t330-4 240 0v20H0z" fill="#f4f8fc"/>
+      <g transform="translate(130 0)"><path d="M0 34l26 40H-26zM0 52l32 42H-32zM0 72l38 44H-38z" fill="#2f8f55"/><rect x="-6" y="114" width="12" height="12" fill="#7a4a2a"/><path d="M0 22l3.6 8.2 9 .8-6.8 5.8 2.2 8.6L0 40.6l-8 4.8 2.2-8.6L-12.6 31l9-.8z" fill="#f6c945"/>
+        <circle cx="-12" cy="66" r="3.4" fill="#e5484d"/><circle cx="10" cy="84" r="3.4" fill="#f6c945"/><circle cx="-16" cy="100" r="3.4" fill="#4b95e6"/><circle cx="18" cy="104" r="3.4" fill="#e5484d"/></g>
+      <g transform="translate(330 0)"><circle cx="0" cy="104" r="22" fill="#fff"/><circle cx="0" cy="72" r="15" fill="#fff"/><path d="M-3 72l14 3-14 3z" fill="#f08a24"/><circle cx="-5" cy="67" r="1.8" fill="#1b1f24"/><circle cx="5" cy="67" r="1.8" fill="#1b1f24"/>
+        <rect x="-15" y="54" width="30" height="5" rx="1.5" fill="#1b1f24"/><rect x="-10" y="38" width="20" height="17" rx="2" fill="#1b1f24"/><rect x="-10" y="49" width="20" height="4" fill="#e5484d"/><path d="M-14 84h28l-4 7h-20z" fill="#e5484d"/></g>
+      <g transform="translate(640 0)"><rect x="0" y="96" width="44" height="34" rx="4" fill="#e5484d"/><path d="M22 96v34M0 112h44" stroke="#f6c945" stroke-width="5"/><path d="M22 96c-6-10-16-8-12-1M22 96c6-10 16-8 12-1" stroke="#f6c945" stroke-width="3.5" fill="none"/>
+        <rect x="50" y="108" width="34" height="22" rx="4" fill="#4b95e6"/><path d="M67 108v22" stroke="#fff" stroke-width="4"/><rect x="-30" y="112" width="26" height="18" rx="3" fill="#3fb173"/><path d="M-17 112v18" stroke="#fff" stroke-width="3.5"/></g>`,
+  };
+  // (2026-11-29, the user: "add another box saying youve been recruited by the reindeer/elves depending on your team,
+  // and explain the event a bit") under the Christmas entry. The side is the account's (random, web/play-core.mjs
+  // sideOf): read from the Elves vs Reindeer view the games page keeps (play.js vcKey "evr"), else fetched, the box
+  // outlined meanwhile; no side (no account, an error), no box
+  const evrKey = () => { let u = ""; try { u = (Account.user && (Account.user.handle || Account.user.email)) || ""; } catch (e) {} return "qb-plc:" + u + ":evr"; };
+  function keptEvr() { try { const c = JSON.parse(localStorage.getItem(evrKey()) || "null"); return c && c.v && c.v.side ? c.v : null; } catch (e) { return null; } }
+  function recruitHtml(v) {
+    if (!v) return `<article class="tnw tnw-recruit wait" aria-hidden="true"><div class="tnw-rart"></div><div class="tnw-rtext"><span class="sk" style="width:70%;height:20px"></span><span class="sk" style="width:95%"></span><span class="sk" style="width:85%"></span></div></article>`;
+    const side = v.side === "elves" ? "Elves" : "Reindeer", sq = v.squad || {};
+    const art = window.QBPlay && QBPlay.recruitArt ? QBPlay.recruitArt(v.side) : "";
+    return `<article class="tnw tnw-recruit ${v.side === "elves" ? "elves" : "reindeer"}" data-who="${H(recruitWho(v))}">
+        <div class="tnw-rart">${art}</div>
+        <div class="tnw-rtext"><h4>You've Been Recruited by the ${side}</h4>
+          <p>Elves vs Reindeer is a tug of war that runs until Christmas. Your side was picked at random, and it's yours all month.</p>
+          <p>Presents you ship, letters you answer and days of Santa's Quest you clear all pull the rope.${sq.name && sq.home ? ` You're on the ${H(sq.name)} squad, so ${H(sq.home)} counts double for you.` : ""}</p>
+          <button type="button" class="btn btn-sm" data-tut-games="evr">Open${icon("right", 13)}</button></div>
+      </article>`;
+  }
+  // the box filled in once the side comes back (kept for the games page too). A kept one is checked too and drawn
+  // again if the side or squad changed (the sides were drawn again on 2026-11-29)
+  const recruitWho = (v) => v.side + "|" + ((v.squad && v.squad.name) || "");
+  function fillRecruit() {
+    const box = document.querySelector(".tut-ovl .tnw-recruit"); if (!box || typeof API === "undefined") return;
+    const was = box.classList.contains("wait") ? "" : box.dataset.who || "";
+    API.get("/api/play/evr").then((v) => {
+      if (!v || v.error || !v.side) { if (!was) box.remove(); return; }
+      try { localStorage.setItem(evrKey(), JSON.stringify({ v, at: Date.now() })); } catch (e) {}
+      if (box.isConnected && recruitWho(v) !== was) box.outerHTML = recruitHtml(v);
+    }, () => { if (!was) box.remove(); });
+  }
+  // (2026-11-29, the user: "whatever this is, fix it", a dark sleigh-and-reindeer silhouette lost in the night sky) the
+  // home's own sleigh (app.js XM_SLEIGH_SVG: Santa, his sack, four reindeer, Rudolph's nose lit), flying from the moon
+  const sleighArt = () => (typeof XM_SLEIGH_SVG === "string" ? XM_SLEIGH_SVG.replace(/^<svg[^>]*>/, '<svg x="466" y="8" width="300" height="73" viewBox="0 0 330 80" class="xm-sleigh-svg">') : "");
+  function newsHtml() {
+    const list = shownNews().slice().sort((a, b) => b.from - a.from);
+    if (!list.length) return `<h3 class="tut-h">What's New</h3><div class="tnw-empty">${BULB}<p>Nothing new right now.</p></div>`;
+    return `<h3 class="tut-h">What's New</h3>${list.map((n) => {
+      const soon = Date.now() < n.from;
+      return `<article class="tnw">
+        ${n.art && NEWS_ART[n.art] ? `<div class="tnw-art">${NEWS_ART[n.art].replace("%SLEIGH%", sleighArt())}</div>` : ""}
+        <div class="tnw-head"><span class="tnw-date">${H(n.date)}</span>${soon ? `<span class="tnw-pre">Preview for testers</span>` : ""}<h4>${H(n.title)}</h4></div>
+        <div class="tnw-items">${n.items.map(([ic0, t, line, seg]) => `<div class="tnw-item"><span class="tnw-ic">${icon(ic0, 18)}</span><div><b>${H(t)}</b><p>${H(line)}</p></div>${seg ? `<button type="button" class="btn btn-sm" data-tut-games="${H(seg.join("/"))}">Open${icon("right", 13)}</button>` : ""}</div>`).join("")}</div>
+      </article>${n.id === "xmas-2026" ? recruitHtml(keptEvr()) : ""}`;
+    }).join("")}`;
+  }
+  // the lightbulb and the tab show a dot while something new hasn't been seen
+  function paintDot() {
+    const has = unseenNews().length > 0;
+    try { document.getElementById("tb-tutorial")?.classList.toggle("tut-has-new", has); } catch (e) {}
+    if (ovl) ovl.querySelector('.tut-tab[data-tut-pane="new"]')?.classList.toggle("dot", has);
+  }
+  let demoTimer = 0;
+  function demoLoop() {
+    clearTimeout(demoTimer);
+    const d = ovl && ovl.querySelector(".tut-demo"); if (!d) return;
+    demoTimer = setTimeout(() => { const n = ovl && ovl.querySelector(".tut-demo"); if (!n) return; n.innerHTML = demoHtml(); demoLoop(); }, (((demoNow && demoNow.t) || 4) + 5.2) * 1000);
+  }
+  function open(pane) {
+    close(true);
+    const el = document.createElement("div");
+    el.className = "qb-overlay review-ovl tut-ovl"; el.setAttribute("role", "dialog"); el.setAttribute("aria-modal", "true"); el.setAttribute("aria-labelledby", "tut-title");
+    el.innerHTML = `<div class="tut-modal" role="document">
+      <div class="tut-top"><b id="tut-title">${BULB}Getting Started</b><nav class="tut-tabs" role="tablist">${PANES.map(([k, t]) => `<button type="button" role="tab" class="tut-tab" data-tut-pane="${k}">${t}</button>`).join("")}</nav><button type="button" class="tut-x" data-tut-close aria-label="Close">${icon("x", 18)}</button></div>
+      <div class="tut-body" id="tut-body"></div></div>`;
+    document.body.appendChild(el); ovl = el;
+    document.addEventListener("keydown", onKey, true);
+    el.addEventListener("click", (e) => {
+      if (e.target === el || e.target.closest("[data-tut-close]")) { close(); return; }
+      const p = e.target.closest("[data-tut-pane]"); if (p) { show(p.dataset.tutPane); return; }
+      if (e.target.closest("[data-tut-tour]")) { thenNews = false; close(true); setTimeout(tour, 260); return; }
+      const g = e.target.closest("[data-tut-go]"); if (g) { close(true); try { goTo(g.dataset.tutGo); } catch (err) {} return; }
+      const gm = e.target.closest("[data-tut-games]"); if (gm) { close(true); try { if (typeof openGames === "function") openGames(gm.dataset.tutGames.split("/")); else goTo("games"); } catch (err) {} }
+    });
+    show(pane || "welcome");
+    setTimeout(() => { try { el.querySelector(".tut-choice, .tut-tab")?.focus({ preventScroll: true }); } catch (e) {} }, 60);
+  }
+  function show(k) {
+    if (!ovl) return;
+    const body = ovl.querySelector("#tut-body");
+    body.innerHTML = paneHtml(k); body.scrollTop = 0;
+    if (k === "welcome") demoLoop(); else clearTimeout(demoTimer);
+    if (k === "new") { markSeen(liveNews().map((n) => n.id)); fillRecruit(); }
+    paintDot();
+    ovl.querySelectorAll(".tut-tab").forEach((t) => { const a = t.dataset.tutPane === k; t.classList.toggle("on", a); t.setAttribute("aria-selected", String(a)); });
+  }
+
+  // ── the tour: a spotlight on one part at a time, its card beside it ──
+  let T = null;
+  function visible(el) { if (!el || el.hidden) return false; const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(el).visibility !== "hidden"; }
+  function tour() {
+    endTour();
+    try { if (!document.querySelector("#title-screen.active")) goTo("home"); } catch (e) {}
+    setTimeout(() => {
+      const steps = TOUR.filter(([sel]) => visible(document.querySelector(sel)));
+      if (!steps.length) return;
+      const spot = document.createElement("div"); spot.className = "tut-spot"; spot.setAttribute("aria-hidden", "true");
+      const tip = document.createElement("div"); tip.className = "tut-tip"; tip.setAttribute("role", "dialog"); tip.setAttribute("aria-live", "polite");
+      const shield = document.createElement("div"); shield.className = "tut-shield";
+      document.body.append(shield, spot, tip);
+      T = { steps, i: 0, spot, tip, shield };
+      const onK = (e) => { if (!T) return; if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); endTour(); } else if (e.key === "ArrowRight" || e.key === "Enter") { e.preventDefault(); e.stopPropagation(); step(1); } else if (e.key === "ArrowLeft") { e.preventDefault(); e.stopPropagation(); step(-1); } };
+      T.onK = onK; document.addEventListener("keydown", onK, true);
+      T.re = () => place(); window.addEventListener("resize", T.re); window.addEventListener("scroll", T.re, true);
+      shield.addEventListener("click", () => step(1));
+      paint();
+    }, 350);
+  }
+  function step(d) { if (!T) return; const n = T.i + d; if (n < 0) return; if (n >= T.steps.length) { endTour(); return; } T.i = n; paint(); }
+  function paint() {
+    if (!T) return;
+    const [sel, title, text] = T.steps[T.i], el = document.querySelector(sel);
+    try { el.scrollIntoView({ block: "center", inline: "nearest" }); } catch (e) {}
+    const last = T.i === T.steps.length - 1;
+    T.tip.innerHTML = `<div class="tut-tip-k num">${T.i + 1} of ${T.steps.length}</div><b>${H(title)}</b><p>${H(text)}</p>
+      <div class="tut-tip-foot"><button type="button" class="btn btn-ghost btn-sm" data-t="end">${last ? "Close" : "Skip tour"}</button><span class="pl-sp"></span>${T.i ? `<button type="button" class="btn btn-sm" data-t="back">Back</button>` : ""}<button type="button" class="btn btn-primary btn-sm" data-t="next">${last ? "Done" : "Next"}</button></div>`;
+    T.tip.querySelector('[data-t="end"]').onclick = endTour;
+    T.tip.querySelector('[data-t="back"]')?.addEventListener("click", () => step(-1));
+    T.tip.querySelector('[data-t="next"]').onclick = () => step(1);
+    place();
+    setTimeout(() => { try { T && T.tip.querySelector('[data-t="next"]').focus({ preventScroll: true }); } catch (e) {} }, 30);
+  }
+  function place() {
+    if (!T) return;
+    const el = document.querySelector(T.steps[T.i][0]); if (!el) return;
+    const r = el.getBoundingClientRect(), pad = 6, vw = innerWidth, vh = innerHeight;
+    Object.assign(T.spot.style, { left: r.left - pad + "px", top: r.top - pad + "px", width: r.width + pad * 2 + "px", height: r.height + pad * 2 + "px" });
+    const tw = Math.min(320, vw - 32), th = T.tip.offsetHeight || 160;
+    let left = Math.min(Math.max(16, r.left + r.width / 2 - tw / 2), vw - tw - 16);
+    let top = r.bottom + 14; if (top + th > vh - 12) top = Math.max(12, r.top - th - 14);
+    Object.assign(T.tip.style, { left: left + "px", top: top + "px", width: tw + "px" });
+  }
+  function endTour() {
+    if (!T) return;
+    document.removeEventListener("keydown", T.onK, true); window.removeEventListener("resize", T.re); window.removeEventListener("scroll", T.re, true);
+    for (const x of [T.spot, T.tip, T.shield]) x.remove();
+    T = null;
+  }
+
+  // the first time a tester opens the site in this browser, on the home page: the welcome
+  function maybeFirst() {
+    if (!on()) return;
+    paintDot();
+    let due = false; try { due = localStorage.getItem(KEY) === "due"; } catch (e) {}
+    if (!due) { maybeNews(); return; }
+    // signed in to an account from before: not new after all
+    const u = typeof Account !== "undefined" && Account.user;
+    if (u && !(Number(u.createdAt) >= SINCE)) { try { localStorage.setItem(KEY, "1"); } catch (e) {} return; }
+    if (maybeFirst._t) return;
+    // wait its turn: another window (a briefing, a sign-in) goes first; it shows on the home page only
+    let tries = 0;
+    const go = () => {
+      maybeFirst._t = 0;
+      if (!on() || ovl || T) return;
+      const shown = (o) => !o.hidden && o.getClientRects().length > 0 && getComputedStyle(o).visibility !== "hidden" && Number(getComputedStyle(o).opacity) > 0;
+      const busy = !document.querySelector("#title-screen.active") || [...document.querySelectorAll(".qb-overlay:not(.tut-ovl), .modal-overlay")].some(shown);
+      if (busy) { if (++tries < 90) maybeFirst._t = setTimeout(go, 1000); return; }
+      try { localStorage.setItem(KEY, "1"); } catch (e) {}
+      thenNews = true;   // (the welcome first; What's New when it's closed: close())
+      open("welcome");
+    };
+    maybeFirst._t = setTimeout(go, 1200);
+  }
+  // an announced What's New not seen in this browser: it opens by itself once, on the home page, when nothing else is up
+  function maybeNews() {
+    const n = unseenNews().find((x) => x.announce); if (!n || maybeNews._t) return;
+    let tries = 0;
+    const go = () => {
+      maybeNews._t = 0;
+      if (!on() || ovl || T || !unseenNews().some((x) => x.announce)) return;
+      const shown = (o) => !o.hidden && o.getClientRects().length > 0 && getComputedStyle(o).visibility !== "hidden" && Number(getComputedStyle(o).opacity) > 0;
+      const busy = !document.querySelector("#title-screen.active") || [...document.querySelectorAll(".qb-overlay:not(.tut-ovl), .modal-overlay")].some(shown);
+      if (busy) { if (++tries < 90) maybeNews._t = setTimeout(go, 1000); return; }
+      open("new");
+    };
+    maybeNews._t = setTimeout(go, 1600);
+  }
+  // the top bar's lightbulb (shown for testers by app.js)
+  function wire() { const b = document.getElementById("tb-tutorial"); if (b && !b._tut) { b._tut = true; b.addEventListener("click", () => open("welcome")); } }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", wire); else wire();
+  window.QBTutorial = { open, tour, maybeFirst, on, news: NEWS };
 })();
 

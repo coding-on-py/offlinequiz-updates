@@ -45,6 +45,7 @@ export const isTopicTagId = (v) => typeof v === "string" && /^t[0-9a-f]{12}$/.te
 // out, not an error, so [0] alone is no difficulty filter at all.
 export const realDifficulties = (list) => (Array.isArray(list) ? list : []).map(Number).filter((d) => Number.isInteger(d) && d >= 1 && d <= 10);
 // A topic-tag filter list (query string JSON or IPC array): at most 8 of { id, r: any|about|answer|theme|mention, x }.
+// (15.165) o: one of a group: the tags marked o match when any of them does (an event room's "any of these topics")
 export function normalizeTopicFilters(raw) {
   let list = raw;
   if (typeof list === "string") { try { list = JSON.parse(list); } catch { return []; } }
@@ -52,7 +53,7 @@ export function normalizeTopicFilters(raw) {
   const out = [];
   for (const t of list.slice(0, 8)) {
     if (!t || typeof t !== "object" || !isTopicTagId(t.id)) continue;
-    out.push({ id: t.id, r: Object.hasOwn(ROLE_MASK, t.r) ? t.r : "any", x: !!t.x });
+    out.push({ id: t.id, r: Object.hasOwn(ROLE_MASK, t.r) ? t.r : "any", x: !!t.x && !t.o, ...(t.o ? { o: true } : {}) });
   }
   return out;
 }
@@ -275,9 +276,25 @@ export class QuestionDatabase {
   // categories it really mixes (brief §4.3): every one of a "Hybrid - Cross Category" question's, a "Same Category"
   // one's inside its home's top category. The rest are incidental (the answer's own subject, a setting, a clue or two:
   // a myth tossup on stars, a novel set in Russia), so a Pure question stays in its home alone (15.35).
+  // (round 6; the user: "for mixed, only run if at least 80% of the categories in the question are selected. if i have myth
+  // only dont run this") a question a category filter takes: a single-category one when its category is selected; a mixed
+  // one (its other categories counting by composition, as before) only when at least 80% of its distinct categories are
+  // selected. A "Miscellaneous > Mixed" home is only a container for a mixed bonus's parts, so it doesn't count among
+  // them; but choosing that container (or Miscellaneous) takes the question as before.
+  _mixedRange() {
+    if (this._mixR !== undefined) return this._mixR;
+    const { nodes, byId } = this._loadTree();
+    const m = nodes.find((n) => n.depth === 2 && n.name === "Mixed" && byId.get(n.parent_id) && byId.get(n.parent_id).name === "Miscellaneous");
+    return (this._mixR = m ? [m.ord, m.ord_end] : [-1, -2]);
+  }
   _catRidsSql(qt, ranges) {
-    const table = qt ? "bonuses" : "tossups";
-    return `SELECT rid FROM qcats WHERE qt = ${qt} AND (${ranges.join(" OR ")}) AND (main = 1 OR EXISTS (SELECT 1 FROM ${table} h WHERE h.rowid = qcats.rid AND (h.composition = '${CROSS}' OR (h.composition = '${SAME}' AND ${this._rootSql("h.category_ord")} = ${this._rootSql("qcats.ord")}))))`;
+    const table = qt ? "bonuses" : "tossups", [mlo, mhi] = this._mixedRange();
+    const inR = "(" + ranges.map((r) => r.replace(/^ord /, "q.ord ")).join(" OR ") + ")";
+    const cont = `(q.main = 1 AND q.ord BETWEEN ${mlo} AND ${mhi})`;
+    const counted = `(q.main = 1 OR h.composition = '${CROSS}' OR (h.composition = '${SAME}' AND ${this._rootSql("h.category_ord")} = ${this._rootSql("q.ord")}))`;
+    const nIn = `COUNT(DISTINCT CASE WHEN ${inR} AND NOT ${cont} THEN q.ord END)`, nAll = `COUNT(DISTINCT CASE WHEN NOT ${cont} THEN q.ord END)`;
+    return `SELECT q.rid FROM qcats q JOIN ${table} h ON h.rowid = q.rid WHERE q.qt = ${qt} AND q.rid IN (SELECT rid FROM qcats WHERE qt = ${qt} AND (${ranges.join(" OR ")})) AND ${counted}
+      GROUP BY q.rid HAVING MAX(CASE WHEN ${cont} AND ${inR} THEN 1 ELSE 0 END) = 1 OR (${nAll} > 0 AND ${nIn} * 5 >= ${nAll} * 4)`;
   }
   // the top category an ord sits under, as SQL (a CASE over the roots' ranges) and as a lookup
   _rootSql(x) {
@@ -289,40 +306,49 @@ export class QuestionDatabase {
   // question) and kept in cacheFile for this build.
   _ruleCounts(table, cacheFile) {
     const { nodes, byId } = this._loadTree();
-    if (this.getMeta("cat_counts") === "3" && nodes[0] && nodes[0].n_tossups !== undefined) return nodes.map((n) => (table === "bonuses" ? n.n_bonuses : n.n_tossups) || 0);
+    if (this.getMeta("cat_counts") === "4" && nodes[0] && nodes[0].n_tossups !== undefined) return nodes.map((n) => (table === "bonuses" ? n.n_bonuses : n.n_tossups) || 0);
     const built = String(this.getMeta("built_at") || "0");
     if (cacheFile) {
       try {
         const c = existsSync(cacheFile) && JSON.parse(readFileSync(cacheFile, "utf8"));
-        if (c && c.built === built && c.rule === 3 && Array.isArray(c[table]) && c[table].length === nodes.length) return c[table];
+        if (c && c.built === built && c.rule === 4 && Array.isArray(c[table]) && c[table].length === nodes.length) return c[table];
       } catch { /* count again */ }
     }
     const out = this._countByRule(table, nodes, byId);
     if (cacheFile) {
       let c = null;
       try { c = existsSync(cacheFile) && JSON.parse(readFileSync(cacheFile, "utf8")); } catch { c = null; }
-      if (!c || c.built !== built || c.rule !== 3) c = { built, rule: 3 };
+      if (!c || c.built !== built || c.rule !== 4) c = { built, rule: 4 };
       c[table] = out;
       try { writeFileSync(cacheFile, JSON.stringify(c)); } catch { /* read-only location */ }
     }
     return out;
   }
   _countByRule(table, nodes, byId) {
-    const qt = table === "bonuses" ? 1 : 0;
-    const per = new Map(this.db.prepare(`SELECT category_ord AS o, COUNT(*) AS n FROM ${table} WHERE playable = 1 AND category_ord IS NOT NULL GROUP BY category_ord`).all().map((r) => [r.o, r.n]));
-    const pre = [0];
-    for (let i = 0; i < nodes.length; i++) pre.push(pre[i] + (per.get(i) || 0));
-    const out = nodes.map((n) => pre[n.ord_end + 1] - pre[n.ord]);
+    const qt = table === "bonuses" ? 1 : 0, [mlo, mhi] = this._mixedRange();
     const up = nodes.map((n) => { const p = n.parent_id && byId.get(n.parent_id); return p ? p.ord : -1; });
     const root = nodes.map((n) => n.ord);
     for (let i = 0; i < nodes.length; i++) if (up[i] >= 0) root[i] = root[up[i]];   // preorder: a parent comes first
-    let rid = null, seen = null;
-    for (const r of this.db.prepare(`SELECT q.rid AS rid, q.ord AS ord, t.category_ord AS home, t.composition AS comp FROM qcats q JOIN ${table} t ON t.rowid = q.rid
-      WHERE q.qt = ${qt} AND q.main = 0 AND t.playable = 1 AND t.composition IN ('${CROSS}', '${SAME}') ORDER BY q.rid`).all()) {
-      if (r.comp === SAME && (r.home == null || root[r.ord] !== root[r.home])) continue;
-      if (r.rid !== rid) { rid = r.rid; seen = new Set(); for (let o = r.home; o != null && o >= 0; o = up[o]) seen.add(o); }
-      for (let o = r.ord; o != null && o >= 0 && !seen.has(o); o = up[o]) { seen.add(o); out[o]++; }
+    // single-category questions by their home (a prefix sum over the tree's preorder)
+    const per = new Map(this.db.prepare(`SELECT category_ord AS o, COUNT(*) AS n FROM ${table} WHERE playable = 1 AND category_ord IS NOT NULL AND COALESCE(composition, '') NOT IN ('${CROSS}', '${SAME}') GROUP BY category_ord`).all().map((r) => [r.o, r.n]));
+    const pre = [0];
+    for (let i = 0; i < nodes.length; i++) pre.push(pre[i] + (per.get(i) || 0));
+    const out = nodes.map((n) => pre[n.ord_end + 1] - pre[n.ord]);
+    // a mixed one under each node that holds 80% of its categories (or its Mixed container)
+    const add = (rid, home, ords) => {
+      const cont = home != null && home >= mlo && home <= mhi && ords.some((o) => o !== home);
+      const mine = [...new Set(cont ? ords.filter((o) => o !== home) : ords)];
+      const cand = new Set(); for (const o of [...mine, ...(cont ? [home] : [])]) for (let x = o; x != null && x >= 0 && !cand.has(x); x = up[x]) cand.add(x);
+      for (const x of cand) { const n = nodes[x]; const k = mine.filter((o) => o >= n.ord && o <= n.ord_end).length; if ((cont && home >= n.ord && home <= n.ord_end) || (mine.length && k * 5 >= mine.length * 4)) out[x]++; }
+    };
+    let rid = null, home = null, ords = [];
+    for (const r of this.db.prepare(`SELECT q.rid AS rid, q.ord AS ord, q.main AS main, t.category_ord AS home, t.composition AS comp FROM qcats q JOIN ${table} t ON t.rowid = q.rid
+      WHERE q.qt = ${qt} AND t.playable = 1 AND t.composition IN ('${CROSS}', '${SAME}') ORDER BY q.rid`).all()) {
+      if (r.rid !== rid) { if (rid !== null) add(rid, home, ords); rid = r.rid; home = r.home; ords = []; }
+      if (!r.main && r.comp === SAME && (r.home == null || root[r.ord] !== root[r.home])) continue;
+      ords.push(r.ord);
     }
+    if (rid !== null) add(rid, home, ords);
     return out;
   }
 
@@ -584,15 +610,19 @@ export class QuestionDatabase {
       }
     }
 
-    // Topic tags: every listed tag is required (x = must not have it), as mentioned, about, the answer or a theme
+    // Topic tags: every listed tag is required (x = must not have it), as mentioned, about, the answer or a theme;
+    // the ones marked o are one requirement, met by any of them
     if (this.hasTopics && filters.etags && filters.etags.length) {
+      const anyOf = [];
       normalizeTopicFilters(filters.etags).forEach((t, i) => {
-        const tid = this._tidOf(t.id);
+        const tid = this._tidOf(t.id), mask = ROLE_MASK[t.r];
+        const inTag = () => `${col("rowid")} IN (SELECT rid FROM qtags WHERE tid = :et${i} AND qt = ${opts.isBonus ? 1 : 0}${mask !== 31 ? ` AND (src & ${mask}) != 0` : ""})`;
+        if (t.o) { if (tid) { anyOf.push(inTag()); params[`et${i}`] = tid; } else anyOf.push("0"); return; }
         if (!tid) { if (!t.x) clauses.push("0"); return; }
-        const mask = ROLE_MASK[t.r];
-        clauses.push(`${col("rowid")} ${t.x ? "NOT " : ""}IN (SELECT rid FROM qtags WHERE tid = :et${i} AND qt = ${opts.isBonus ? 1 : 0}${mask !== 31 ? ` AND (src & ${mask}) != 0` : ""})`);
+        clauses.push((t.x ? "NOT " : "") + inTag());
         params[`et${i}`] = tid;
       });
+      if (anyOf.length) clauses.push("(" + anyOf.join(" OR ") + ")");
     }
 
     return { where: clauses.length > 0 ? "WHERE " + clauses.join(" AND ") : "", params };
@@ -921,8 +951,10 @@ export class QuestionDatabase {
     if ((f.yearMin !== undefined && !Number.isFinite(f.yearMin)) || (f.yearMax !== undefined && !Number.isFinite(f.yearMax))) return null;
     let pool;
     try {
-      const pools = ids.length ? [...new Set(ids)].map((id) => this.catPool(table, id, every)) : [this.catPool(table, "*", every)];   // no category: all of them
-      pool = pools.length === 1 ? pools[0] : Int32Array.from(new Set(pools.flatMap((p) => Array.from(p))));
+      // (round 6) one category: its own pool; several: their single-category questions, and the mixed ones that have 80%
+      // of their categories in the whole choice (a mixed question in no single category's pool can still be in theirs)
+      const uniq = [...new Set(ids)];
+      pool = !uniq.length ? this.catPool(table, "*", every) : uniq.length === 1 ? this.catPool(table, uniq[0], every) : this.comboPool(table, uniq, every);
     } catch (e) { return null; }
     const dl = realDifficulties(f.difficulties), diffs = dl.length ? new Set(dl) : null;
     const ymin = f.yearMin, ymax = f.yearMax;
@@ -945,13 +977,56 @@ export class QuestionDatabase {
     const key = table + "|" + nodeId + (every ? "|all" : ""), pools = this._catPools || (this._catPools = new Map());
     let ids = pools.get(key);
     if (ids) { pools.delete(key); pools.set(key, ids); return ids; }
-    ids = this._keptIds("pool-" + table + "-" + nodeId + (every ? "-all" : ""), () => {
+    ids = this._keptIds("pool4-" + table + "-" + nodeId + (every ? "-all" : ""), () => {
       const { where, params } = this._buildWhere({ ...(nodeId === "*" ? {} : { categoryIds: [nodeId] }), includeUnplayable: every }, "", table === "bonuses" ? { isBonus: true } : {});
       return Int32Array.from(this.db.prepare(`SELECT rowid AS r FROM ${table} ${narrowWhere(where)}`).all(params), (x) => x.r);
     });
     pools.set(key, ids);
     while (pools.size > 400) pools.delete(pools.keys().next().value);   // the top ones are asked for again at once anyway
     return ids;
+  }
+  // (round 6) several categories at once: the single-category questions of each (kept lists) and the mixed ones that pass
+  // the 80% rule against the whole choice (judged here from mixedList), kept in memory for the next draw
+  comboPool(table, ids, every = false) {
+    const key = "combo|" + table + "|" + [...ids].sort().join(",") + (every ? "|all" : ""), pools = this._catPools || (this._catPools = new Map());
+    let out = pools.get(key);
+    if (out) { pools.delete(key); pools.set(key, out); return out; }
+    const nodes = this.expandCategoryIds(ids).map((id) => this.getCategoryNode(id)).filter(Boolean), ranges = nodes.map((n) => [n.ord, n.ord_end]);
+    const inSel = (o) => { for (const [lo, hi] of ranges) if (o >= lo && o <= hi) return true; return false; };
+    const set = new Set();
+    for (const n of nodes) for (const r of this._keptIds("pure4-" + table + "-" + n.id + (every ? "-all" : ""), () => Int32Array.from(this.db.prepare(
+      `SELECT rowid AS r FROM ${table} WHERE category_ord BETWEEN ? AND ? AND COALESCE(composition, '') NOT IN ('${CROSS}', '${SAME}')${every ? "" : " AND playable = 1"}`).all(n.ord, n.ord_end), (x) => x.r))) set.add(r);
+    const M = this.mixedList(table, every);
+    for (let i = 0; i < M.rids.length; i++) {
+      const a = M.at[i], b = M.at[i + 1], cont = M.cont[i];
+      if (cont >= 0 && inSel(cont)) { set.add(M.rids[i]); continue; }
+      let k = 0; for (let j = a; j < b; j++) if (inSel(M.ords[j])) k++;
+      if (b > a && k * 5 >= (b - a) * 4) set.add(M.rids[i]);
+    }
+    out = Int32Array.from(set).sort();
+    pools.set(key, out);
+    while (pools.size > 400) pools.delete(pools.keys().next().value);
+    return out;
+  }
+  // every mixed question (composition Cross or Same Category) with the categories that count: its home (not a "Mixed"
+  // container when it has others; that one is `cont`) and its others (a Same Category one only within its home's top)
+  mixedList(table, every = false) {
+    const key = table + (every ? "|all" : ""), all = this._mixedLists || (this._mixedLists = {});
+    if (all[key]) return all[key];
+    const qt = table === "bonuses" ? 1 : 0, [mlo, mhi] = this._mixedRange(), { nodes, byId } = this._loadTree();
+    const up = nodes.map((n) => { const p = n.parent_id && byId.get(n.parent_id); return p ? p.ord : -1; });
+    const root = nodes.map((n) => n.ord); for (let i = 0; i < nodes.length; i++) if (up[i] >= 0) root[i] = root[up[i]];
+    const rids = [], at = [0], ords = [], cont = [];
+    let rid = null, home = null, mine = [];
+    const flush = () => { if (rid === null) return; const c = home != null && home >= mlo && home <= mhi && mine.some((o) => o !== home); const keep = [...new Set(c ? mine.filter((o) => o !== home) : mine)]; rids.push(rid); for (const o of keep) ords.push(o); at.push(ords.length); cont.push(c ? home : -1); };
+    for (const r of this.db.prepare(`SELECT q.rid AS rid, q.ord AS ord, q.main AS main, t.category_ord AS home, t.composition AS comp FROM qcats q JOIN ${table} t ON t.rowid = q.rid
+      WHERE q.qt = ${qt}${every ? "" : " AND t.playable = 1"} AND t.composition IN ('${CROSS}', '${SAME}') ORDER BY q.rid`).all()) {
+      if (r.rid !== rid) { flush(); rid = r.rid; home = r.home; mine = []; }
+      if (!r.main && r.comp === SAME && (r.home == null || root[r.ord] !== root[r.home])) continue;
+      mine.push(r.ord);
+    }
+    flush();
+    return (all[key] = { rids: Int32Array.from(rids), at: Int32Array.from(at), ords: Int32Array.from(ords), cont: Int32Array.from(cont) });
   }
   // (15.113) one byte per question (by rowid) that a draw can filter on, from a narrow index (bonuses' canon mask has
   // none: a whole read, kept on disk): pm 1 = has a power mark; warn, standard, canon as stored (255: none);
@@ -995,6 +1070,9 @@ export class QuestionDatabase {
       ...roots.flatMap((id) => [() => this.catPool("tossups", id, true), () => this.catPool("bonuses", id, true)]),
       // (15.113) practice's filters, and its draws with no category
       () => this.catPool("tossups", "*"), () => this.catPool("bonuses", "*"),
+      // (round 6) the mixed questions' categories, and each top category's single-category list (a choice of several)
+      () => this.mixedList("tossups"), () => this.mixedList("bonuses"),
+      ...roots.flatMap((id) => [() => this.comboPool("tossups", [id, id + "~"]), () => this.comboPool("bonuses", [id, id + "~"])]),
       ...[["tossups", "pm"], ["tossups", "warn"], ["bonuses", "warn"], ["tossups", "canon"], ["bonuses", "canonMask"], ["tossups", "standard"], ["bonuses", "standard"]].map(([t, c]) => () => this._byteCol(t, c)),
       // (15.113) and Search's orders: the default and each sort, tossups and bonuses
       ...[null, ...Object.keys(SORT_SQL)].flatMap((s) => [() => this._fullOrder("tossups", browseOrderBy(s)), () => this._fullOrder("bonuses", browseOrderBy(s))])];
@@ -1180,13 +1258,19 @@ export class QuestionDatabase {
     }
   }
 
+  // (15.169) a count the quick pool can answer (the same rows as the SQL) is a length, not a scan of whole rows: Setup
+  // asks for one on every change, and on the website a slow count held up the next question on its worker
+  _quickCount(table, filters) { try { const q = filters ? this._quickBase(table, filters) : null; return q ? q.length : null; } catch (e) { return null; } }
+
   getTossupCount(filters = {}) {
+    const quick = this._quickCount("tossups", filters); if (quick != null) return quick;
     const { where, params } = this._buildWhere(filters);
     const row = this.db.prepare(`SELECT COUNT(*) as count FROM tossups ${where}`).get(params);
     return row ? row.count : 0;
   }
 
   getBonusCount(filters = {}) {
+    const quick = this._quickCount("bonuses", filters); if (quick != null) return quick;
     const { where, params } = this._buildWhere(filters, "", { isBonus: true });
     const row = this.db.prepare(`SELECT COUNT(*) as count FROM bonuses ${where}`).get(params);
     return row ? row.count : 0;

@@ -16,7 +16,7 @@ const SYNC_NAME = /^(settings|review_dismissed|review_manual|trials|overrides|re
 const MAX_SYNC_VALUE = 900 * 1024;   // a bigger config value stays on its device
 const sessionKey = (r) => JSON.stringify([String(r.session_id), String(r.type), r.question_id == null ? "" : String(r.question_id), Number(r.timestamp)]);
 
-// Seasonal events (14.90 Halloween, 15.29 Thanksgiving). One tossup in `every` is the event's item (a hash of its
+// Seasonal events (14.90 Halloween, 15.29 Thanksgiving, 15.165 Christmas). One tossup in `every` is the event's item (a hash of its
 // id with the event's id, the same everywhere: the app, the website, the game server, the leaderboard); powering
 // one during the event collects it (each question once), and `goal` of them is the event's badge. Halloween ends as
 // Thanksgiving starts, midnight on November 1 (U.S. Pacific: 07:00 UTC). Kept here: the over-the-air update ships
@@ -24,6 +24,9 @@ const sessionKey = (r) => JSON.stringify([String(r.session_id), String(r.type), 
 export const EVENTS = [
   { id: "halloween-2026", key: "halloween", name: "Halloween", item: "candy", start: Date.UTC(2026, 9, 16), end: Date.UTC(2026, 10, 1, 7), every: 8, goal: 31 },
   { id: "thanksgiving-2026", key: "thanksgiving", name: "Thanksgiving", item: "pie", start: Date.UTC(2026, 10, 1, 7), end: Date.UTC(2026, 11, 1, 8), every: 8, goal: 26 },
+  // (15.165) Christmas: presents, from midnight on December 1 to midnight on January 1 (U.S. Pacific: 08:00 UTC);
+  // 25 presents, one for each day to Christmas, are its badge
+  { id: "christmas-2026", key: "christmas", name: "Christmas", item: "present", start: Date.UTC(2026, 11, 1, 8), end: Date.UTC(2027, 0, 1, 8), every: 8, goal: 25 },
 ];
 // Halloween, by its old name (older code reads EVENT.start / .end / .goal); pumpkinEvery is its `every`
 export const EVENT = { ...EVENTS[0], pumpkinEvery: EVENTS[0].every };
