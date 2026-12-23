@@ -354,7 +354,7 @@ const API = IS_LAN ? LAN_API : isElectron
         if (path === "/api/profile-settings") return window.qbreader.getProfileSettings();
         if (path === "/api/review/due") return window.qbreader.getReviewDue({ negs: q.negs !== "0", unanswered: q.unanswered !== "0", wrongEnd: q.wrongEnd !== "0", power: q.power === "1" });
         if (path === "/api/plugin-data") return window.qbreader.getPluginData(q.plugin, q.key);
-        if (/^\/api\/(account\/|friends$|leaderboards(\/board|\/groups)?$|users\/profile$|shop\/|clubs(\/|$)|diag(\/|$)|links\/view$|plugin-stats$)/.test(path)) return window.qbreader.cloud ? window.qbreader.cloud("GET", path, { qs: qs || "" }) : { available: false };
+        if (/^\/api\/(account\/|friends$|leaderboards(\/board|\/groups)?$|users\/profile$|shop\/|clubs(\/|$)|diag(\/|$)|links\/view$|plugin-stats$|fmt\/[a-z]+$)/.test(path)) return window.qbreader.cloud ? window.qbreader.cloud("GET", path, { qs: qs || "" }) : { available: false };
         throw new Error("Unknown API route: " + path);
       },
       post(url, data) {
@@ -384,7 +384,7 @@ const API = IS_LAN ? LAN_API : isElectron
         if (path === "/api/import-questions") return window.qbreader.importQuestions(data.sets, data.tossups, data.bonuses);
         if (path === "/api/apply-update") return window.qbreader.applyUpdate(data.folderId);
         if (path === "/api/app-update-check") return window.qbreader.appUpdateCheck ? window.qbreader.appUpdateCheck() : { configured: false, updated: false, dev: true };
-        if (/^\/api\/(account\/|friends\/|cloud\/|leaderboards\/|shop\/|mp\/|clubs\/|diag\/|reports$|links(\/accept)?$|plugin-stats$)/.test(path)) return window.qbreader.cloud ? window.qbreader.cloud("POST", path, data) : { error: "Update the app to use accounts." };
+        if (/^\/api\/(account\/|friends\/|cloud\/|leaderboards\/|shop\/|mp\/|clubs\/|diag\/|reports$|links(\/accept)?$|plugin-stats$|fmt\/[a-z]+$)/.test(path)) return window.qbreader.cloud ? window.qbreader.cloud("POST", path, data) : { error: "Update the app to use accounts." };
         throw new Error("Unknown API route: " + path);
       },
       delete(url) {
@@ -1476,6 +1476,8 @@ function goTo(target) {
   if (_dbLocked) { openSettings("updates"); return; }
   closeSetupDrawer();
   closeAllPops();
+  // (15.171) testers with another quiz format chosen (formats.js): its own Tossups, Search, Starred, Stats and Review
+  try { if (window.QBFormats && window.QBFormats.intercept(target)) return; } catch (e) {}
   if ((target === "practice-tossups" || target === "practice-bonuses") && leaveTrialFirst(() => goTo(target))) return;
   switch (target) {
     case "home": goHome(); break;
@@ -1493,7 +1495,7 @@ function goTo(target) {
       showScreen("extensions"); window.QB?.renderScreen(); break;
     case "settings": toggleSettings(); break;
     case "player": showScreen("player"); loadPlayer(); break;
-    case "trials": if (canUseGames() && window.QBPlay) { openGames(["trials"]); break; } showScreen("trials"); renderTrialsPage(); break;   // (15.168) testers: Trials is a tab of Games
+    case "trials": if (canSeeGames() && window.QBPlay) { openGames(["trials"]); break; } showScreen("trials"); renderTrialsPage(); break;   // (15.168) testers: Trials is a tab of Games
     case "lessons": openLessons([]); break;
     case "games": openGames([]); break;   // (15.167) the games (play.js), testers and admins
     case "download": showScreen("download"); renderDownload(); break;
@@ -1539,13 +1541,14 @@ function webPathNow() {
   switch (a.id) {
     case "title-screen": return "/";
     // (15.28: a page of its own isn't Tossups: a trial is under /trials, a review or a list leaves the address be)
-    case "practice-screen": return state.practiceKind === "trial" ? (trialLq(trialNow()) ? trialNow().lq.path || "/lessons" : canUseGames() ? "/games/trials" : "/trials") : state.practiceKind && state.practiceKind !== "own" ? null : state.mode === "bonuses" ? "/bonuses" : "/tossups";
+    case "practice-screen": return state.practiceKind === "trial" ? (trialLq(trialNow()) ? trialNow().lq.path || "/lessons" : canSeeGames() ? "/games/trials" : "/trials") : state.practiceKind && state.practiceKind !== "own" ? null : state.mode === "bonuses" ? "/bonuses" : "/tossups";
     case "database-screen": return "/" + (db.includes(state.dbTab) ? state.dbTab : "search");
     case "stats-screen": return "/stats";
     case "player-screen": return "/profile";
     case "trials-screen": return "/trials";
     case "lessons-screen": return window.QBLessons ? window.QBLessons.webPath() : /^\/lessons(\/|$)/.test(location.pathname) ? location.pathname : "/lessons";   // (while its code comes, the address asked for stays)
     case "games-screen": return window.QBPlay ? window.QBPlay.webPath() : "/games";
+    case "formats-screen": return window.QBFormats ? window.QBFormats.webPath() : "/";
     case "friends-screen": return "/friends";
     case "leaderboards-screen": return "/leaderboards";
     case "streaks-screen": return "/streaks";
@@ -1618,6 +1621,8 @@ function webRoute(path) {
       openLessons(seg.slice(1));
     } else if (a === "games") {
       openGames(seg.slice(1));
+    } else if (a === "sciencebowl" || a === "trivia" || a === "board") {
+      openFormats(seg);   // (15.171) the other quiz formats, testers
     } else if (a === "tags" && window.QBTopics) {
       // Database → Tags, or one tag's page (topic tags on, 15.29)
       if (b) QBTopics.openTag(b); else goTo("db-topics");
@@ -1692,7 +1697,7 @@ function fitTopbar() {
   if (!bar || !right) return;
   const html = document.documentElement;
   const over = () => right.getBoundingClientRect().right > bar.getBoundingClientRect().right - (parseFloat(getComputedStyle(bar).paddingRight) || 0) + 1;
-  html.classList.remove("tb-compact", "tb-tight", "tb-nocrumb");
+  html.classList.remove("tb-compact", "tb-tight", "tb-tighter", "tb-nocrumb");
   // the page's name beside the logo, squeezed by the links ("/ T" on a tablet): gone rather than cut (the page's
   // own title says it)
   const crumb = document.getElementById("tb-crumb-text");
@@ -1700,6 +1705,8 @@ function fitTopbar() {
   if (!over()) return;
   html.classList.add("tb-compact");
   if (over()) html.classList.add("tb-tight");
+  // (15.171, testers) still past the edge: the light switch and Getting Started go into the avatar's menu too
+  if (over() && html.classList.contains("pv")) html.classList.add("tb-tighter");
 }
 (() => {
   let raf = 0;
@@ -1741,7 +1748,7 @@ function renderStreak(n) {
 //    the pool (newest HB_KEEP), so with the connection gone — or the server
 //    unreachable — the stream just loops what it has. The pool is kept in
 //    localStorage, so the home fills at once even before (or without) a fetch.
-const HB = { fresh: [], pool: [], live: new Set(), cols: [], n: 0, fetching: false, failAt: 0, raf: 0, last: 0, check: 0 };
+const HB = { fresh: [], pool: [], live: new Set(), cols: [], n: 0, fetching: false, failAt: 0, timer: 0, paused: true, still: false };
 const HB_LS = "qb-home-bg", HB_KEEP = 180;
 function homeBgLoadSaved() {
   try { const a = JSON.parse(lsGet(HB_LS) || "[]"); if (Array.isArray(a)) HB.pool = a.filter((c) => c && c.id && c.pre && c.ans).sort(() => Math.random() - 0.5); } catch (e) {}
@@ -1806,7 +1813,7 @@ function homeBgLayout() {
   const host = document.getElementById("home-bg"); if (!host || !host.clientWidth) return;
   const n = Math.max(2, Math.min(10, Math.round(host.clientWidth / 310)));
   if (n !== HB.n) {
-    for (const col of HB.cols) for (const el of col.el.children) if (el._hb) homeBgRetire(el._hb);
+    for (const col of HB.cols) { if (col.anim) col.anim.cancel(); for (const el of col.el.children) if (el._hb) homeBgRetire(el._hb); }
     host.innerHTML = "";
     host.style.gridTemplateColumns = `repeat(${n}, minmax(0, 1fr))`;
     HB.cols = Array.from({ length: n }, (_, k) => {
@@ -1817,33 +1824,52 @@ function homeBgLayout() {
   }
   homeBgFill();
 }
-// drop cards that left the top, add cards until the column runs past the bottom (reads layout: not every frame)
+// (2026-12-05, the user: "the app lags a lot") the columns glide on the compositor: one animation per column, made
+// again only when a card leaves the top. Moving them with a style write every frame restyled the whole stream 60 times
+// a second, about a fifth of the main thread on the home page, on any device
+function homeBgY(col) { const a = col.anim; return a && a.currentTime != null ? col.y0 + (col.v0 * a.currentTime) / 1000 : col.y; }
+function homeBgRun(col, y) {
+  col.y = col.y0 = y; col.v0 = col.speed; col.placed = true;
+  col.el.style.transform = `translate3d(0, ${-y}px, 0)`;   // holds the place in the frame before the animation takes over
+  if (col.anim) { col.anim.cancel(); col.anim = null; }
+  if (HB.still || !col.el.animate) return;
+  const D = 3600;
+  col.anim = col.el.animate([{ transform: `translate3d(0, ${-y}px, 0)` }, { transform: `translate3d(0, ${-(y + col.speed * D)}px, 0)` }], { duration: D * 1000, easing: "linear", fill: "forwards" });
+  if (HB.paused) col.anim.pause();
+  else try { col.anim.startTime = document.timeline.currentTime; } catch (e) {}   // from this frame: a new animation waits a frame or two to start, which stalled the column at each card that left
+}
+function homeBgPause() {
+  clearInterval(HB.timer); HB.timer = 0; HB.paused = true;
+  for (const c of HB.cols) if (c.anim) { c.anim.pause(); c.y = homeBgY(c); }
+}
+function homeBgPlay() {
+  HB.paused = false;
+  for (const c of HB.cols) if (c.anim) c.anim.play();
+  if (!HB.timer) HB.timer = setInterval(homeBgTick, 500);
+}
+// drop cards that left the top, add cards until the column runs past the bottom (reads layout: twice a second)
 function homeBgFill() {
   const host = document.getElementById("home-bg"); if (!host) return;
   const H = host.clientHeight;
   for (const col of HB.cols) {
     // a card that left the top goes; the column moves down by exactly what it took up (to the
     // next card's top, sub-pixel), in the same frame — nothing on screen shifts
-    let first = col.el.firstElementChild;
+    let y = homeBgY(col), cut = false, first = col.el.firstElementChild;
     while (first && first.nextElementSibling) {
       const step = first.nextElementSibling.getBoundingClientRect().top - first.getBoundingClientRect().top;
-      if (step >= col.y - 8) break;
-      col.y -= step; if (first._hb) homeBgRetire(first._hb); first.remove(); first = col.el.firstElementChild;
+      if (step >= y - 8) break;
+      y -= step; cut = true; if (first._hb) homeBgRetire(first._hb); first.remove(); first = col.el.firstElementChild;
     }
-    for (let k = 0; k < 12 && col.el.scrollHeight - col.y < H + 260; k++) if (!homeBgAppend(col)) break;
-    col.el.style.transform = `translate3d(0, ${-col.y}px, 0)`;
+    for (let k = 0; k < 12 && col.el.scrollHeight - y < H + 260; k++) if (!homeBgAppend(col)) break;
+    if (cut || !col.placed || col.speed !== col.v0) homeBgRun(col, y);   // (a new speed starts from where it is)
   }
   // the first time there are cards (they can take a moment to arrive): the website fades the
   // background in (ui.css html.web) — styles flushed at opacity 0 first, so it always animates
   if (!host.classList.contains("hb-in") && HB.cols.some((c) => c.el.firstElementChild)) requestAnimationFrame(() => { void getComputedStyle(host).opacity; host.classList.add("hb-in"); });
 }
-function homeBgTick(t) {
-  HB.raf = 0;
-  if (!document.querySelector("#title-screen.active") || document.hidden) return;   // resumes when the home shows again
-  const dt = HB.last ? Math.min(0.1, (t - HB.last) / 1000) : 0; HB.last = t;
-  for (const col of HB.cols) { col.y += col.speed * dt; col.el.style.transform = `translate3d(0, ${-col.y}px, 0)`; }
-  if (t - HB.check > 400) { HB.check = t; homeBgFill(); }
-  HB.raf = requestAnimationFrame(homeBgTick);
+function homeBgTick() {
+  if (!document.querySelector("#title-screen.active") || document.hidden) { homeBgPause(); return; }   // resumes when the home shows again
+  homeBgFill();
 }
 async function ensureHomeBg() {
   const host = document.getElementById("home-bg"); if (!host) return;
@@ -1857,9 +1883,10 @@ async function ensureHomeBg() {
   }
   if (!HB.pool.length && !HB.fresh.length && !HB.live.size) await homeBgFetch(4);   // the first visit: a big batch
   else if (HB.fresh.length < 30) afterFirstScreen(() => homeBgFetch(3));   // (the kept ones loop meanwhile)
+  HB.still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   homeBgLayout();
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  if (!HB.raf) { HB.last = 0; HB.raf = requestAnimationFrame(homeBgTick); }
+  if (HB.still) return;
+  homeBgPlay();
 }
 window.addEventListener("resize", () => { if (HB.n) homeBgLayout(); });   // zoom changes the width too
 // (15.87) shown after being hidden (Backdrops' Show questions turned on: it was display:none, so it had no width to lay
@@ -1868,7 +1895,7 @@ if (window.ResizeObserver) {
   const hbHost = document.getElementById("home-bg");
   if (hbHost) new ResizeObserver(() => { if (hbHost.clientWidth && !HB.n && document.querySelector("#title-screen.active")) ensureHomeBg(); }).observe(hbHost);
 }
-document.addEventListener("visibilitychange", () => { if (!document.hidden && HB.n && document.querySelector("#title-screen.active")) ensureHomeBg(); });
+document.addEventListener("visibilitychange", () => { if (document.hidden) homeBgPause(); else if (HB.n && document.querySelector("#title-screen.active")) ensureHomeBg(); });
 function homeBgCardHtml(pre, post, ans) {
   const words = (pre + " \u00b6 " + post).split(/\s+/);
   const n = words.length;
@@ -1921,7 +1948,12 @@ function syncPanelHost() {
   for (const s of document.querySelectorAll(".screen.panel-host")) if (s !== host) s.classList.remove("panel-host");
   if (host && !host.classList.contains("panel-host")) host.classList.add("panel-host");
   const co = document.getElementById("cat-ovl"), open = !!(co && !co.classList.contains("hidden"));
-  if (document.documentElement.classList.contains("cat-ovl-open") !== open) document.documentElement.classList.toggle("cat-ovl-open", open);
+  if (document.documentElement.classList.contains("cat-ovl-open") !== open) {
+    // (2026-12-05) while the picker is open Setup stops scrolling (ui.css): its place in the list comes back after
+    if (open && p) p._catScroll = p.scrollTop;
+    document.documentElement.classList.toggle("cat-ovl-open", open);
+    if (!open && p && p._catScroll) { p.scrollTop = p._catScroll; p._catScroll = 0; }
+  }
 }
 (() => {
   const mo = new MutationObserver(syncPanelHost);
@@ -3492,8 +3524,8 @@ function resetEndedPracticeView() {
 }
 
 function buildScreen(name) {
-  if (name === "practice-tossups") { setMode("tossups"); resetEndedPracticeView(); }
-  else if (name === "practice-bonuses") { setMode("bonuses"); resetEndedPracticeView(); }
+  if (name === "practice-tossups") { setMode("tossups"); resetEndedPracticeView(); pvStartPrompt(); }
+  else if (name === "practice-bonuses") { setMode("bonuses"); resetEndedPracticeView(); pvStartPrompt(); }
   else if (isPracticePage(name)) revivePracticePage();
   else if (name === "stats") loadStats();
   else if (name === "database") loadDatabase();
@@ -3521,6 +3553,7 @@ function reviveScreen(name) {
     state.mode = name === "practice-tossups" ? "tossups" : "bonuses";
     state._practiceBase = state.mode;
     resetEndedPracticeView();
+    pvStartPrompt();
   } else if (isPracticePage(name)) revivePracticePage();
 }
 // back on a page of its own (its session still going): its mode and title, nothing rebuilt
@@ -4664,6 +4697,7 @@ function restoreFilterState() {
     applyModeSettings(saved);
     updateModeFields();
     updateYearLabel();
+    setTimeout(pvStartPrompt, 0);
     return saved;
   } catch { return false; }
 }
@@ -6687,6 +6721,7 @@ function setMode(mode) {
   }
   applyModeVisibility(mode);
   renderHistoryPanel();
+  pvStartPrompt();
 }
 
 function applyModeVisibility(mode) {
@@ -10404,8 +10439,36 @@ function updateLiveStats() {
 
 // practice before Start / after a session: an empty area (no "?" icon, no "press S")
 function startPromptHtml() {
-  return "";
+  // (15.171) testers' preview: what Start will play, in the middle of the page that was empty until Start
+  if (!document.documentElement.classList.contains("pv") || (state.practiceKind && state.practiceKind !== "own") || _customView) return "";
+  try {
+    const bon = state.mode === "bonuses", line = [];
+    if ($("#mode-select")?.value === "set") line.push($("#mode-set-name")?.value || "A set, in order");
+    else {
+      const names = getSelectedCategoryNames();
+      line.push(!names.length ? "All categories" : names.length <= 2 ? names.join(", ") : names.slice(0, 2).join(", ") + " and " + (names.length - 2) + " more");
+      const d = getSelectedDifficulties().sort((a, b) => a - b);
+      if (d.length && d.length < 10) line.push(d.length === 1 ? "difficulty " + d[0] : d.every((x, i) => !i || x === d[i - 1] + 1) ? "difficulty " + d[0] + " to " + d[d.length - 1] : "difficulty " + d.join(", "));
+      const ya = parseInt($("#year-min")?.value || 0), yb = parseInt($("#year-max")?.value || 0);
+      if (ya && yb && (ya > 2000 || yb < new Date().getFullYear())) line.push(Math.min(ya, yb) + " to " + Math.max(ya, yb));
+    }
+    return `<div class="pv-start"><p class="pv-start-what">${escapeHtml(line.join(" · "))}</p>` +
+      `<p class="pv-start-how">${bon ? "Bonuses" : "Tossups"} read when you press Start. <button type="button" class="linkbtn" data-pv-setup>Change setup</button></p></div>`;
+  } catch (e) { return ""; }
 }
+// the page opened fresh (resetEndedPracticeView has nothing to reset then) or its filters were restored
+function pvStartPrompt() {
+  try {
+    if (state.sessionActive || state.currentQuestion || state._loadingQuestion) return;
+    const ph = document.getElementById("question-placeholder");
+    if (ph && !ph.classList.contains("hidden") && (!ph.innerHTML.trim() || ph.querySelector(".pv-start"))) ph.innerHTML = startPromptHtml();
+  } catch (e) {}
+}
+document.addEventListener("click", (e) => { if (e.target.closest && e.target.closest("[data-pv-setup]")) { try { openSetupDrawer(); } catch (er) {} } });
+// and it follows Setup while nothing is playing (a category, a difficulty or the years changed)
+{ let t = 0; const redo = () => { clearTimeout(t); t = setTimeout(() => { const ph = document.getElementById("question-placeholder"); if (ph && ph.querySelector(".pv-start")) ph.innerHTML = startPromptHtml(); }, 120); };
+  document.addEventListener("change", (e) => { if (e.target.closest && e.target.closest("#filters-panel")) redo(); });
+  document.addEventListener("click", (e) => { if (e.target.closest && e.target.closest("#filters-panel, #cat-ovl")) redo(); }); }
 function resetQuestionUI() {
   state.resultAreaVisible = false;
   state._oppBusy = false; state._deadSaid = null;
@@ -11104,7 +11167,10 @@ function lineChart(canvas, points, opts = {}) {
 
 function drawStatsGraph(canvas, stats) {
   const entries = Object.entries(stats.questionsByDate || {}).sort((a, b) => a[0].localeCompare(b[0]));
-  if (entries.length < 2) return emptyChart(canvas, "Not enough data yet");
+  // (15.171) testers' preview: an empty graph is a short line, not a 300-pixel box with a word in its middle
+  const pv = document.documentElement.classList.contains("pv");
+  if (pv) canvas.style.height = entries.length < 2 ? "72px" : "300px";
+  if (entries.length < 2) return emptyChart(canvas, pv ? "The graph starts on your second day of play" : "Not enough data yet");
   let cum = 0;
   const points = entries.map(([date, d]) => { cum += d.points; const dt = new Date(date + "T00:00:00"); return { x: (dt.getMonth() + 1) + "/" + dt.getDate(), y: cum }; });
   lineChart(canvas, points, { title: "Cumulative Points Over Time", fmt: (v) => String(Math.round(v)) });
@@ -13558,7 +13624,7 @@ function trialCardHtml(info, key, name, bl) {
   const lv = trialBest(info && info.trials)[key] || 0, b = trialBadgeOf(info && info.trials, key);
   const pips = Array.from({ length: 10 }, (_, i) => { const st = trialState(info, key, i + 1); return `<i class="${st.passed ? "on" : st.wait ? "wait" : st.locked ? "lock" : ""}"></i>`; }).join("");
   return `<button type="button" class="tr-card${bl ? "" : " none"}${isSubTrial(key) ? " tr-sub" : ""}" data-trial="${key}" style="--hue:${trialHue(key)}"><span class="tr-card-emb" aria-hidden="true">${trialEmblem(key, bl || 1, 40)}</span><span class="tr-name">${escapeHtml(name)}</span>` +
-    `<span class="tr-lv">${bl ? escapeHtml(name + " " + ROMAN[bl]) : "No badge"}</span>` +
+    `<span class="tr-lv">${bl ? escapeHtml(name + " " + ROMAN[bl]) : document.documentElement.classList.contains("pv") ? "" : "No badge"}</span>` +
     `<span class="tr-meta"><span class="tr-xp num">${b.next ? b.xp.toLocaleString() + " / " + fmtXp(b.need) : fmtXp(b.xp)}</span>${(() => { const nx = trialState(info, key, Math.min(10, lv + 1)); return nx.wait && !nx.locked ? waitHtml(nx.wait) : ""; })()}</span>` +
     `<span class="tr-prog" title="${escapeHtml(b.next ? b.xp.toLocaleString() + " of " + b.need.toLocaleString() + " XP to " + trialName(key, b.next) : "Top badge")}"><i style="width:${b.next ? Math.min(100, (b.xp / b.need) * 100) : 100}%"></i></span>` +
     `<span class="tr-pips" aria-hidden="true">${pips}</span></button>`;
@@ -13918,6 +13984,22 @@ const canUseLessons = () => !!(IS_WEB && Account.user && Array.isArray(Account.u
 // (15.167) the new games (play.js), for testers and admins on the website
 // (15.168: the Christmas home asks before Account exists, at startup; that threw and stopped its snow and clicks)
 const canUseGames = () => { try { return !!(IS_WEB && Account.user && Array.isArray(Account.user.features) && Account.user.features.includes("games")); } catch (e) { return false; } };
+// (15.171) testers' preview (server.js featuresOf "preview"): the cleaned-up look (html.pv, ui.css) and the quiz formats
+// beyond quizbowl (formats.js). html.pv is set before paint from the last visit (index.html, "qb-pv") and kept or taken
+// back here once the account is known
+const canPreview = () => { try { return !!(Account.user && Array.isArray(Account.user.features) && Account.user.features.includes("preview")); } catch (e) { return false; } };
+function syncPreview() {
+  if (!Account.known) return;
+  const on = canPreview(), was = document.documentElement.classList.contains("pv");
+  document.documentElement.classList.toggle("pv", on);
+  try { if (on) localStorage.setItem("qb-pv", "1"); else localStorage.removeItem("qb-pv"); } catch (e) {}
+  if (was !== on) { try { window.dispatchEvent(new CustomEvent("qb-preview", { detail: on })); } catch (e) {} }
+}
+// (2026-12-01, the user: "i want those shown but with the make an account if you want to participate") once the games
+// are open (server.js GAMES_OPEN), someone signed out on the website sees them too: the Games tab, its pages and the
+// Christmas home's signs, read only; playing asks them to make an account (play.js askJoin)
+const GAMES_OPEN_AT = Date.UTC(2026, 11, 1, 8);
+const canSeeGames = () => { try { return canUseGames() || !!(IS_WEB && Account.known && Account.available && !Account.user && Date.now() >= GAMES_OPEN_AT); } catch (e) { return false; } };
 let _lessonsLoad = null;
 function loadLessons() {
   if (window.QBLessons) return Promise.resolve(window.QBLessons);
@@ -13950,9 +14032,14 @@ function armLessonsPreload(btn) {
 // (15.167) the Games page (play.js): testers and admins on the website
 async function openGames(seg) {
   if (!Account.known) await accountKnownP;
-  if (!canUseGames() || !window.QBPlay) { if (!document.querySelector("#title-screen.active")) goHome(); return; }
+  if (!canSeeGames() || !window.QBPlay) { if (!document.querySelector("#title-screen.active")) goHome(); return; }
   if (!document.querySelector("#games-screen.active")) showScreen("games");
   window.QBPlay.open(seg || []);
+}
+// (15.171) the other quiz formats (formats.js): testers on the website
+async function openFormats(seg) {
+  if (!Account.known) await accountKnownP;
+  if (!canPreview() || !window.QBFormats || !window.QBFormats.route(seg)) { if (!document.querySelector("#title-screen.active")) goHome(); }
 }
 async function openLessons(seg) {
   if (!Account.known) await accountKnownP;
@@ -14054,8 +14141,9 @@ const SEASONS = [
     start: Date.UTC(2026, 10, 1, 7), end: Date.UTC(2026, 11, 1, 8), boardUntil: Date.UTC(2026, 11, 15), ends: "December 1", goal: 26,
     svg: PIE_SVG, one: "pie", many: "pies", unit: "pies", mark: "Pie tossup. Power it for a pie", how: "Power pie tossups to collect pies",
     room: "harvest-table", roomName: "Harvest Table", metal: "harvest", hue: "#3a2106" },
-  // (15.165) Christmas: the theme for everyone (Default sticks per device), presents, the advent calendar on the home
-  { key: "christmas", id: "christmas-2026", name: "Christmas", label: "Christmas 2026", cls: "xm", theme: "qb-xm-theme",
+  // (15.165) Christmas: presents, the games' Christmas home. (15.170) Its theme is secondary, like Thanksgiving's: only
+  // for whoever picks it (a new key; the old qb-xm-theme only tells index.html who to ask once, xmAskOnce)
+  { key: "christmas", id: "christmas-2026", name: "Christmas", label: "Christmas 2026", cls: "xm", theme: "qb-xm-theme2", optIn: true,
     start: Date.UTC(2026, 11, 1, 8), end: Date.UTC(2027, 0, 1, 8), boardUntil: Date.UTC(2027, 0, 15), ends: "January 1", goal: 25,
     svg: PRESENT_SVG, one: "present", many: "presents", unit: "presents", mark: "Present tossup. Power it for a present", how: "Power present tossups to unwrap presents",
     room: "santas-workshop", roomName: "Santa's Workshop", metal: "frost", hue: "#0c3a24" },
@@ -14374,9 +14462,11 @@ function xmSnowStart(host) {
     }
     ctx.stroke(); ctx.restore();
   };
+  let odd = false;
   const frame = (t) => {
     raf = 0;
     if (!alive) return;
+    if (document.documentElement.classList.contains("xm-rest") && (odd = !odd)) { go(); return; }   // resting: every other frame
     const dt = Math.min(3, (t - (last || t)) / 16.7) || 1;
     last = t;
     gust *= 0.985;
@@ -14460,7 +14550,9 @@ function xmWire(home) {
   const NOTES = [1047, 1175, 1319, 1568, 1760, 2093, 2349, 2637];   // the baubles and the lights play C D E G A up the scale
   const go = (el, cls = "xm-go", ms = 1000) => { el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); clearTimeout(el._xmT); el._xmT = setTimeout(() => el.classList.remove(cls), ms); };
   const snd = (f, ...a) => { try { Sound[f](...a); } catch (e) {} };
-  const burst = (x, y, kind) => { try { if (_xmSnow) _xmSnow.burst(x, y, kind); } catch (e) {} };
+  // (2026-12-05, the user: "remove the particles on click when you click on the home screen, that created a lot of lag")
+  // no click throws up snow, gold, berries or confetti any more; the parts keep their own moves and sounds
+  const burst = () => {};
   const mid = (el, fy = 0.5) => { const b = el.getBoundingClientRect(); return [b.left + b.width / 2, b.top + b.height * fy]; };
   const lights = document.querySelector(".xm-lights");
   if (lights) lights.addEventListener("click", (e) => {
@@ -14534,7 +14626,6 @@ function xmWire(home) {
     let el = e.target.closest(SEL);
     if (!el && bg(e.target)) el = under(e);
     if (el) { const k = kind(el), a = acts[k]; if (a) a(el, e); if (window.QBPlay && window.QBPlay.decorGo && el.closest(".xm-scene")) window.QBPlay.decorGo(k); return; }   // (15.168) testers: the sleigh, the presents, the gingerbread man and the snowman lead to the games
-    if (bg(e.target)) burst(e.clientX, e.clientY);
   });
   // the pointing hand over the scene's parts, which sit under the page
   let raf = 0, last = null;
@@ -14544,11 +14635,30 @@ function xmWire(home) {
     if (!raf) raf = requestAnimationFrame(() => { raf = 0; home.classList.toggle("xm-point", !!(_xmOn && last && !last.target.closest(SEL) && bg(last.target) && under(last))); });
   });
 }
+// (2026-12-05, the user: "the app lags a lot") resting: 15 s with nobody using the page, the drawings' own small moves
+// (the tree's lights, the reindeer's legs, the rope's pullers: each redraws its whole picture every frame) stop where
+// they are and the snow falls at half the frames; a move, a key, a touch or a scroll wakes it all at once
+let _xmActive = Date.now(), _xmRestT = 0;
+const XM_REST_MS = 15000, XM_WAKE = ["pointermove", "pointerdown", "keydown", "wheel", "touchstart", "scroll"];
+function xmWake() { _xmActive = Date.now(); if (document.documentElement.classList.contains("xm-rest")) document.documentElement.classList.remove("xm-rest"); }
+function xmRestWatch(on) {
+  if (on && !_xmRestT) {
+    for (const k of XM_WAKE) document.addEventListener(k, xmWake, { passive: true, capture: true });
+    _xmActive = Date.now();
+    _xmRestT = setInterval(() => { if (Date.now() - _xmActive > XM_REST_MS && !document.documentElement.classList.contains("xm-rest")) document.documentElement.classList.add("xm-rest"); }, 3000);
+  } else if (!on && _xmRestT) {
+    for (const k of XM_WAKE) document.removeEventListener(k, xmWake, { capture: true });
+    clearInterval(_xmRestT); _xmRestT = 0; document.documentElement.classList.remove("xm-rest");
+  }
+}
 let _xmHooked = false;
+// (15.170) all of it, the games' signs and tug of war too, only with the Christmas theme: the Default home has nothing of
+// Christmas (the user: "0 christmas stuff, just default"; the games stay in Games)
 function xmDecor(on) {
   if (on === _xmOn) { if (on) { const c = document.querySelector(".xm-count"); if (c) c.textContent = xmCountText(); } return; }
   _xmOn = on;
   if (_xmSnow) { _xmSnow.stop(); _xmSnow = null; }
+  xmRestWatch(on);
   document.querySelectorAll(".xm-deco").forEach((e) => e.remove());
   document.querySelectorAll(".pl-towed, .pl-floored").forEach((e) => e.classList.remove("pl-towed", "pl-floored"));   // (15.168) the games' room for the tug of war and the floor
   document.querySelectorAll(".xm-gift").forEach((e) => e.classList.remove("xm-gift"));
@@ -14558,9 +14668,8 @@ function xmDecor(on) {
   if (bar) { const l = xmEl("div", "xm-lights"); bar.appendChild(l); xmLightsFill(l); }
   if (home) {
     const scene = xmEl("div", "xm-scene");
+    // (2026-12-02, the user: "remove the hanging swinging ornaments on the home page") no baubles hanging from the lights
     scene.innerHTML = '<div class="xm-frost"></div>' +
-      [[2.5, 70, "#e23d48", 0], [8, 112, "#f6c945", 0.6], [14.5, 54, "#4fb4ff", 1.1], [21, 90, "#3ee07a", 0.3], [79, 96, "#ff7ad9", 0.9], [86, 58, "#e23d48", 0.2], [92, 116, "#f6c945", 1.4], [97.5, 76, "#4fb4ff", 0.5]]
-        .map(([x, len, c, d], i) => `<span class="xm-hb" data-xm="hb" data-i="${i}" style="left:${x}%;--len:${len}px;color:${c};--d:${d}s"><span class="xm-hb-in">${XM_HANG_SVG}</span></span>`).join("") +   // (15.169) the click's ring on the inside, so the idle swing never restarts (a clicked bauble jumped)
       `<div class="xm-sleigh" data-xm="sleigh"><div class="xm-bob">${XM_SLEIGH_SVG}</div></div>` +
       `<div class="xm-ground">${XM_GROUND_SVG}</div><div class="xm-tree" data-xm="tree">${XM_TREE_SVG}</div><div class="xm-snowman" data-xm="snowman">${XM_SNOWMAN_SVG}</div><div class="xm-ginger" data-xm="ginger">${XM_GINGER_SVG}</div>` +
       `<div class="xm-pile" data-xm="pile">${PRESENT_SVG}${PRESENT_SVG}${PRESENT_SVG}</div>`;
@@ -14581,7 +14690,7 @@ function xmDecor(on) {
     // (15.167) the games' Christmas home, testers; (15.169) drawn with the page when the last visit was a tester's (the
     // account, known later, keeps or removes it)
     let early = false; try { early = document.documentElement.classList.contains("games-on") && !Account.known; } catch (e) { early = document.documentElement.classList.contains("games-on"); }
-    if (window.QBPlay && typeof canUseGames === "function" && (canUseGames() || early)) window.QBPlay.onAdvent(home);
+    if (window.QBPlay && typeof canSeeGames === "function" && (canSeeGames() || early)) window.QBPlay.onAdvent(home);
     _xmSnow = xmSnowStart(home);
   }
   xmWire(home);
@@ -14589,7 +14698,7 @@ function xmDecor(on) {
     _xmHooked = true;
     let t = 0;
     window.addEventListener("resize", () => { clearTimeout(t); t = setTimeout(() => { const l = document.querySelector(".xm-lights"); if (l) xmLightsFill(l); }, 150); });
-    window.QB?.on?.("screen:change", (e) => { if (_xmOn && (!e || e.name === "title" || e.name === "title-screen")) { { const a = document.getElementById("title-screen"); if (a && window.QBPlay && canUseGames()) window.QBPlay.onAdvent(a); } const c = document.querySelector(".xm-count"); if (c) c.textContent = xmCountText(); } });
+    window.QB?.on?.("screen:change", (e) => { if (_xmOn && (!e || e.name === "title" || e.name === "title-screen")) { { const a = document.getElementById("title-screen"); if (a && window.QBPlay && canSeeGames()) window.QBPlay.onAdvent(a); } const c = document.querySelector(".xm-count"); if (c) c.textContent = xmCountText(); } });
   }
 }
 // the light and dark switch during Christmas: the lights blink, the bells ring, the snow blows
@@ -14695,6 +14804,29 @@ function seasonBadgesHtml(powers, own) {
   }).join("");
 }
 applySeasonTheme();
+// (15.170) Christmas used to be everyone's theme. Someone here before who had it on (index.html sets QB_XM_ASK) is asked
+// once whether to switch back to it, on the home page when nothing else is up
+function xmAskOnce() {
+  if (!window.QB_XM_ASK || xmAskOnce._t) return;
+  let tries = 0;
+  const go = () => {
+    xmAskOnce._t = 0;
+    let done = true; try { done = !!localStorage.getItem("qb-xm-asked") || localStorage.getItem(XM.theme) != null; } catch (e) {}
+    if (done || seasonNow() !== XM) return;
+    const shown = (o) => !o.hidden && o.getClientRects().length > 0 && getComputedStyle(o).visibility !== "hidden" && Number(getComputedStyle(o).opacity) > 0;
+    const busy = !document.querySelector("#title-screen.active") || [...document.querySelectorAll(".qb-overlay, .modal-overlay")].some(shown);
+    if (busy) { if (++tries < 600) xmAskOnce._t = setTimeout(go, 1000); return; }
+    try { localStorage.setItem("qb-xm-asked", "1"); } catch (e) {}
+    window.QB_XM_ASK = false;
+    confirmDialog("The Christmas theme is now optional. Switch to it?", () => {
+      try { localStorage.setItem(XM.theme, "on"); } catch (e) {}
+      applySeasonTheme();
+      try { applyDefaultAppearance(); } catch (e) {}
+    }, { title: "Christmas Theme", detail: "You can change this anytime in Settings under Appearance.", yes: "Switch to Christmas", no: "Not Now" });
+  };
+  xmAskOnce._t = setTimeout(go, 2200);
+}
+xmAskOnce();
 
 // ── (15.105) A badge for every achievement in a group: the global groups (Questions, Powers, Negs, Categories,
 // Endurance, Streaks) and each category's Answer Powers. It joins the category badges on the profile (the trials',
@@ -17259,8 +17391,12 @@ function renderAccountMenu() {
   { const tb = document.getElementById("tb-tutorial"); if (tb) { const was = tb.hidden; tb.hidden = !(window.QBTutorial && window.QBTutorial.on()); if (was !== tb.hidden) requestAnimationFrame(fitTopbar); if (!tb.hidden) window.QBTutorial.maybeFirst(); } }
   // (15.167) Games, with the level beside it (play.js)
   // (15.168) the Christmas switch is for testers; someone who isn't one any more goes back to the calendar's season
+  try { syncPreview(); } catch (e) {}
   try { if (Account.known && !canUseGames() && localStorage.getItem("qb-xm-preview") === "1") { localStorage.removeItem("qb-xm-preview"); applySeasonTheme(); } xmPreviewSync(); } catch (e) {}
-  { const g = document.getElementById("tb-games"); if (g) { const was = g.hidden; g.hidden = !canUseGames(); if (was !== g.hidden) { requestAnimationFrame(fitTopbar); if (!g.hidden && window.QBPlay) { window.QBPlay.loadMe().catch(() => {}); if (window.QBPlay.started) window.QBPlay.started(); const adv = _xmOn ? document.getElementById("title-screen") : null; if (adv) window.QBPlay.onAdvent(adv); } }
+  // (2026-12-01) signed out, the games show read only (canSeeGames); signing in or out on a games page draws it again
+  { const g = document.getElementById("tb-games"); if (g) { const was = g.hidden, full = canUseGames(), wasFull = g.dataset.full === "1"; g.hidden = !canSeeGames(); g.dataset.full = full ? "1" : "";
+    if (was !== g.hidden) requestAnimationFrame(fitTopbar);
+    if ((was !== g.hidden || wasFull !== full) && !g.hidden && window.QBPlay) { if (full) { window.QBPlay.loadMe().catch(() => {}); if (window.QBPlay.started) window.QBPlay.started(); } const adv = _xmOn ? document.getElementById("title-screen") : null; if (adv) window.QBPlay.onAdvent(adv); if (wasFull !== full && !was && document.querySelector("#games-screen.active")) window.QBPlay.render(); }
     // (15.169) html.games-on is also set before paint from the last visit (index.html, "qb-games"), so the Christmas home
     // draws its signs and tug of war with the page; once the account is known it is kept or taken back, with them
     if (Account.known) {
@@ -17993,7 +18129,12 @@ function tipSync() {
   // stay clear of what's along the bottom: the practice / room bar, Setup's footer, a dialog's footer
   const right = phone ? W - 12 : Math.min(W - 16, left + 360);
   let lift = 0;
-  for (const b of document.querySelectorAll(".practice-actions, .mp-actions, .filters-panel.open .fp-foot, .qb-overlay:not(.hidden) .modal-foot, .cat-modal .cp-foot")) {
+  // (2026-12-05) a dialog's tip sits just above that dialog's own footer: on an iPad the category picker is centred
+  // high, and the tip lined up with Setup's footer under it, which put it over the picker's preset buttons
+  const ownFoot = ovl && (show._owner.closest(".settings-modal") || ovl).querySelector(".cp-foot, .modal-foot");
+  const of = ownFoot && ownFoot.getClientRects().length ? ownFoot.getBoundingClientRect() : null;
+  if (of && of.height) lift = Math.max(0, Math.round(H - of.top + 8));
+  else for (const b of document.querySelectorAll(".practice-actions, .mp-actions, .filters-panel.open .fp-foot, .qb-overlay:not(.hidden) .modal-foot, .cat-modal .cp-foot")) {
     const r = b.getBoundingClientRect();
     if (!r.height || r.bottom < H - 140 || r.right < left || r.left > right) continue;
     lift = Math.max(lift, H - r.top + 8);

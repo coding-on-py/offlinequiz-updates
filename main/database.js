@@ -1051,6 +1051,9 @@ export class QuestionDatabase {
   _pickMeta(table) {
     const all = this._metas || (this._metas = {});
     if (all[table] !== undefined) return all[table];
+    // kept on disk with the rest (the app: a launch reads two small files instead of scanning every row)
+    const kd = this._keptRead("meta-diff-" + table, Uint8Array), ky = kd && this._keptRead("meta-year-" + table, Uint16Array);
+    if (kd && ky && kd.length === ky.length) return (all[table] = { diff: kd, year: ky });
     try {
       const max = (this.db.prepare(`SELECT MAX(rowid) AS m FROM ${table}`).get() || {}).m || 0;
       const diff = new Uint8Array(max + 1).fill(255), year = new Uint16Array(max + 1);
@@ -1059,6 +1062,7 @@ export class QuestionDatabase {
         if (Number.isInteger(r.y) && r.y > 0 && r.y < 65536) year[r.r] = r.y;
       }
       all[table] = { diff, year };
+      this._keptWrite("meta-diff-" + table, diff); this._keptWrite("meta-year-" + table, year);
     } catch (e) { all[table] = null; }
     return all[table];
   }
@@ -1135,13 +1139,21 @@ export class QuestionDatabase {
   // made once by make(); without a cacheDir (the desktop app) just made
   _keptIds(name, make) { return this._kept(name, make, Int32Array); }
   _kept(name, make, Type) {
-    const f = this.cacheDir ? join(this.cacheDir, "ids-" + name.replace(/[^A-Za-z0-9_-]/g, "_") + ".bin") : "";
-    if (f && existsSync(f)) {
-      try { const b = readFileSync(f); if (b.length % Type.BYTES_PER_ELEMENT === 0) return new Type(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)); } catch (e) {}
-    }
+    const got = this._keptRead(name, Type); if (got) return got;
     const ids = make();
-    if (f) { try { writeFileSync(f + ".tmp", Buffer.from(ids.buffer, ids.byteOffset, ids.byteLength)); renameSync(f + ".tmp", f); } catch (e) {} }
+    this._keptWrite(name, ids);
     return ids;
+  }
+  _keptFile(name) { return this.cacheDir ? join(this.cacheDir, "ids-" + name.replace(/[^A-Za-z0-9_-]/g, "_") + ".bin") : ""; }
+  _keptRead(name, Type) {
+    const f = this._keptFile(name);
+    if (!f || !existsSync(f)) return null;
+    try { const b = readFileSync(f); if (b.length % Type.BYTES_PER_ELEMENT === 0) return new Type(b.buffer.slice(b.byteOffset, b.byteOffset + b.length)); } catch (e) {}
+    return null;
+  }
+  _keptWrite(name, ids) {
+    const f = this._keptFile(name); if (!f || !ids) return;
+    try { writeFileSync(f + ".tmp", Buffer.from(ids.buffer, ids.byteOffset, ids.byteLength)); renameSync(f + ".tmp", f); } catch (e) {}
   }
 
   // Deep pages of a browse (no search text) re-sorted the whole table on every

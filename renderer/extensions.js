@@ -448,7 +448,10 @@
   // the account's other devices), and a copy added before stays put away, out of Manage
   const TOUCH_ONLY = (() => { try { return matchMedia("(hover: none) and (pointer: coarse)").matches; } catch (e) { return false; } })();
   const NOT_ON_TOUCH = new Set(["kokoro-voice", "chatterbox-voice", "voice-answers", "listen"]);
-  const hiddenHere = (id) => TOUCH_ONLY && NOT_ON_TOUCH.has(id);
+  // (2026-12-05, the user: "im replacing all tts with elevenlabs tts ... so remove all tts plugins except on the app") the
+  // voices made on your own computer aren't offered on the website, the same way: the desktop app keeps them
+  const ON_WEB = !window.qbreader && !!window.QB_WEB, NOT_ON_WEB = new Set(["kokoro-voice", "chatterbox-voice"]);
+  const hiddenHere = (id) => (TOUCH_ONLY && NOT_ON_TOUCH.has(id)) || (ON_WEB && NOT_ON_WEB.has(id));
   QB.pluginHiddenHere = hiddenHere;
   const listable = (p) => !!(p && !p._builtin && PLUGIN_GROUP[p.id] && !hiddenHere(p.id));   // the Store's plugins (an imported one of your own stays on this machine)
   function localList() { return QB._plugins.filter((p) => listable(p) && p.enabled).map((p) => p.id).sort(); }
@@ -2280,7 +2283,7 @@ QB.registerTheme({
     const src = have && have.guide ? have : (item || have);
     if (!src) return;
     const g = (src.guide && typeof src.guide === "object") ? src.guide : null;
-    const name = (have || item).name, version = (have || item).version, author = (have || item).author;
+    const name = (have || item).name, version = (have || item).version, author = pvAuthor((have || item).author);
     const color = GROUP_COLOR[groupOf(id)];
     document.getElementById("plugin-guide")?.remove();
     const el = document.createElement("div");
@@ -2290,7 +2293,7 @@ QB.registerTheme({
     const sections = g && Array.isArray(g.sections) ? g.sections.map((s) => guideSectionHtml(s, name)).join("") : "";
     el.innerHTML = '<div class="pg-box" role="document">' +
       '<header class="pg-head">' + piconHtml(src.icon ? src : (have || item), color, " pg-ico") +
-        '<div class="pg-title"><h2>' + esc(name) + betaTag(QB._plugins.find((x) => x.id === id) || { id }) + "</h2><small>" + (version ? "v" + esc(version) : "") + (author ? " · " + esc(author) : "") + " · " + esc(groupOf(id)) + "</small></div>" +
+        '<div class="pg-title"><h2>' + esc(name) + betaTag(QB._plugins.find((x) => x.id === id) || { id }) + "</h2><small>" + (version && !pvOn() ? "v" + esc(version) : "") + (author ? (version && !pvOn() ? " · " : "") + esc(author) : "") + " · " + esc(groupOf(id)) + "</small></div>" +
         '<button type="button" class="btn btn-ghost btn-icon btn-sm pg-x" aria-label="Close"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>' +
       "</header>" +
       '<div class="pg-scroll">' +
@@ -2369,7 +2372,7 @@ QB.registerTheme({
           const plug = plugOf(pg), g = groupOf(pg.pluginId);
           const label = pg.navLabel || pg.title || plug.name || pg.id;
           const nice = /[a-z]/.test(label) ? label : String(label).toLowerCase().replace(/(^|\s)\S/g, (m) => m.toUpperCase());
-          return '<button type="button" class="ptile" data-page="' + esc(pg.pluginId + "::" + pg.id) + '">' + piconHtml(plug.icon ? plug : { name: nice }, GROUP_COLOR[g]) + '<span style="min-width:0"><b>' + esc(nice) + betaTag(plug) + '</b><small>v' + esc(plug.version || "") + "</small></span></button>";
+          return '<button type="button" class="ptile" data-page="' + esc(pg.pluginId + "::" + pg.id) + '">' + piconHtml(plug.icon ? plug : { name: nice }, GROUP_COLOR[g]) + '<span style="min-width:0"><b>' + esc(nice) + betaTag(plug) + '</b><small>' + (pvOn() ? esc(plug.description || "") : "v" + esc(plug.version || "")) + "</small></span></button>";
         }).join("") + "</div></section>";
       }
     } else if (tab === "manage") {
@@ -2538,7 +2541,7 @@ QB.registerTheme({
       const words = [item.name, item.description, g].concat(PLUGIN_TAGS[item.id] || []).join(" ").toLowerCase();
       return '<article class="sc-card" data-guide="' + esc(item.id) + '" data-search="' + esc(words) + '" data-kind="' + esc(g) + '"' + (have ? " data-added" : "") + ' tabindex="0" role="button" aria-label="' + esc(item.name) + ', how to use it" style="--g:' + esc(color) + '">' +
         storeShot(item, color) +
-        '<div class="sc-body"><h3 class="sc-name">' + esc(item.name) + betaTag(item) + '</h3><div class="sc-by">by <span>' + esc(item.author || "OfflineQuiz") + "</span> · v" + esc(item.version) + "</div>" +
+        '<div class="sc-body"><h3 class="sc-name">' + esc(item.name) + betaTag(item) + '</h3>' + (pvOn() && pvAuthor(item.author) === "OnlineQuiz" ? "" : '<div class="sc-by">by <span>' + esc(pvAuthor(item.author) || "OfflineQuiz") + "</span>" + (pvOn() ? "" : " · v" + esc(item.version)) + "</div>") +
         '<p class="sc-desc">' + esc(item.description || "") + '</p><div class="sc-tags">' + tags + "</div>" +
         '<div class="sc-foot">' + btn + "</div></div></article>";
     }).join("") + "</div>";
@@ -2657,6 +2660,11 @@ QB.registerTheme({
 
   window.QB = QB;
 })();
+
+// (15.171) testers' preview (html.pv, app.js canPreview): on the website the plugins are OnlineQuiz's, and their cards
+// carry what they do rather than a version number
+function pvOn() { try { return document.documentElement.classList.contains("pv"); } catch (e) { return false; } }
+function pvAuthor(a) { const web = typeof IS_WEB !== "undefined" && IS_WEB; return pvOn() && web && (!a || a === "OfflineQuiz") ? "OnlineQuiz" : a; }
 
 ;/* ── multiplayer.js (bundled by build-update) ── */
 /**
@@ -14321,6 +14329,13 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
   const H = (s) => escapeHtml(String(s == null ? "" : s));
   const fmt = (n) => Number(n || 0).toLocaleString();
   const on = () => typeof canUseGames === "function" && canUseGames();
+  // (2026-12-01, the user: "i want those shown but with the make an account if you want to participate") signed out, the
+  // pages show read only (app.js canSeeGames, the server's guest views); anything that plays asks for an account
+  const see = () => (typeof canSeeGames === "function" ? canSeeGames() : on());
+  const guest = () => see() && !on();
+  const JOIN = { quest: "Make an account to play Santa's Quest.", mail: "Make an account to answer Santa's letters.", evr: "Make an account to join the Elves or the Reindeer." };
+  function askJoin(k) { try { openAccount("signup", { reason: JOIN[k] || JOIN.quest }); } catch (e) {} }
+  const joinBar = (k, text) => `<div class="pl-join"><span class="pl-join-ic" aria-hidden="true">${icx("gift", 18)}</span><p>${text}</p><span class="pl-join-btns"><button type="button" class="btn btn-sm" data-pl-signin>Sign in</button><button type="button" class="btn btn-primary btn-sm" data-pl-join="${k}">Create account</button></span></div>`;
   const tzMin = () => -new Date().getTimezoneOffset();
   // (15.169) instant pages (the user: never "Loading" on an empty page): every read is kept (in memory, and in this
   // browser for the next visit) and shown at once, then the server's answer replaces it in place when it changed.
@@ -14338,7 +14353,7 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
     try { const s = JSON.stringify(c); if (s.length < 150000) localStorage.setItem(k, s); } catch (e) {}
   }
   let vcRefresh = 0;
-  function refreshSoon() { clearTimeout(vcRefresh); vcRefresh = setTimeout(() => { if (document.querySelector("#games-screen.active") && !P.in3d && on()) render(); }, 80); }
+  function refreshSoon() { clearTimeout(vcRefresh); vcRefresh = setTimeout(() => { if (document.querySelector("#games-screen.active") && !P.in3d && see()) render(); }, 80); }
   const api = (path) => {
     const c = vcGet(path), usable = c && c.at > VC_POST;
     const net = API.get("/api/play/" + path).then((v) => { vcSet(path, v); if (usable && JSON.stringify(c.v) !== JSON.stringify(v)) refreshSoon(); return v; });
@@ -14351,7 +14366,7 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
   const plSkel = (n = 3) => `<div class="sk-page pl-skel" aria-hidden="true">` + Array.from({ length: n }, (_, i) => `<section class="hcard pl-card sk-card"><div class="pl-head"><div>${skb(["14ch", "18ch", "11ch"][i % 3], "sk-t")}${skb(["26ch", "20ch", "30ch"][i % 3])}</div></div>${skb("100%", "sk-line")}${skb("86%", "sk-line")}${skb("64%", "sk-line")}</section>`).join("") + `</div>`;
   // the games' data, fetched after the first screen so even a first visit to Games is instant
   function prefetchGames() {
-    if (!on()) return;
+    if (!on()) { if (guest()) for (const p of ["quest?id=xmas&tz=" + tzMin(), "evr", "mail"]) api(p).catch(() => {}); return; }
     const tz = tzMin();
     for (const p of ["me", "quest?id=xmas&tz=" + tz, "evr", "mail"]) api(p).catch(() => {});
     setTimeout(() => { try { npImport().catch(() => {}); npFonts(); } catch (e) {} }, 1200);   // (the 3D engine too, a little later: Play opens at once)
@@ -14447,7 +14462,7 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
     const el = box(); if (!el) return;
     wireTabs(el);
     const my = ++RSEQ;
-    if (!on()) { el.innerHTML = ""; return; }
+    if (!see()) { el.innerHTML = ""; return; }
     // the same page drawn again (fresher data) keeps where you'd scrolled to
     const key = P.view === "quest" ? P.questId : P.view === "hub" ? "hub:" + P.tab : P.view;
     let sc = null; for (let e = el; e && e !== document.body; e = e.parentElement) if (e.scrollHeight > e.clientHeight && /auto|scroll/.test(getComputedStyle(e).overflowY)) { sc = e; break; }
@@ -14495,7 +14510,7 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
   async function loadMe(force) { if (!force && P.me && Date.now() - P.me._at < 20e3) return P.me; const d = await api("me"); d._at = Date.now(); P.me = d; paintTopChip(); return d; }
   // (round 6; the user: "move the player level thing up into the player name box", "add daily quests") the level sits in
   // the profile's name box (#pf-level); under it this week's quests and today's, side by side, one height
-  const questRow = (q) => `<div class="pl-quest${q.done ? " done" : ""}${q.mp ? " mp" : ""}"><span class="pl-q-ic">${q.done ? ic("check", 15) : q.mp ? ic("users", 15) : ic(q.daily ? "calendar" : "sparkle", 15)}</span><div class="pl-q-mid"><span class="pl-q-t">${H(q.text)}</span>${bar(Math.max(q.have ? 3 : 0, (100 * q.have) / q.n), q.done ? "var(--green)" : "var(--accent)", "q")}</div><span class="pl-q-n num">${q.done ? "Done" : fmt(q.have) + " of " + fmt(q.n)}</span>${q.mp && !q.done ? `<button type="button" class="btn btn-sm pl-q-go" data-pl-rooms>Rooms</button>` : ""}</div>`;
+  const questRow = (q) => `<div class="pl-quest${q.done ? " done" : ""}${q.mp ? " mp" : ""}"><span class="pl-q-ic">${q.done ? ic("check", 15) : q.mp ? ic("users", 15) : ic(q.daily ? "calendar" : document.documentElement.classList.contains("pv") ? "flag" : "sparkle", 15)}</span><div class="pl-q-mid"><span class="pl-q-t">${H(q.text)}</span>${bar(Math.max(q.have ? 3 : 0, (100 * q.have) / q.n), q.done ? "var(--green)" : "var(--accent)", "q")}</div><span class="pl-q-n num">${q.done ? "Done" : fmt(q.have) + " of " + fmt(q.n)}</span>${q.mp && !q.done ? `<button type="button" class="btn btn-sm pl-q-go" data-pl-rooms>Rooms</button>` : ""}</div>`;
   function levelHtml(d) {
     const l = d.level, pct = l.need ? (100 * l.into) / l.need : 100;
     return `<div class="pl-lvl-top">${levelChip(l, true)}<div><div class="pl-lvl-title">Level ${l.level}</div><div class="pl-sub">${fmt(d.xp)} XP in all</div></div></div>
@@ -14540,7 +14555,7 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
   }
   function popQuest(q, xp) {
     if (typeof queueAchievementPopup !== "function") return;
-    queueAchievementPopup({ name: q.text, desc: "+" + fmt(xp) + " XP", popTitle: q.daily ? "Daily Quest Complete" : "Quest Complete", popIcon: `<span class="ach-quest-ic">${ic(q.daily ? "calendar" : "sparkle", 22)}</span>` });
+    queueAchievementPopup({ name: q.text, desc: "+" + fmt(xp) + " XP", popTitle: q.daily ? "Daily Quest Complete" : "Quest Complete", popIcon: `<span class="ach-quest-ic">${ic(q.daily ? "calendar" : document.documentElement.classList.contains("pv") ? "flag" : "sparkle", 22)}</span>` });
   }
   // after answers: a look at the quests a few seconds after the last one (at most every 20 s), for testers
   let questT = 0, questLast = 0;
@@ -14619,7 +14634,7 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
     const pane = el.querySelector("#pl-stopcard"); if (!pane || !v) return;
     const lastDone = v.chapters.reduce((a, c, i) => (c.cleared ? i + 1 : a), 0);
     const n = P.stop || nextOpen(v) + 1, c = v.chapters[n - 1]; if (!c) return;
-    if (c.open) npAhead(n);   // (the engine and this day's story, ahead of a click on Play)
+    if (c.open && !guest()) npAhead(n);   // (the engine and this day's story, ahead of a click on Play)
     el.querySelectorAll(".mp-stop").forEach((g) => g.classList.toggle("sel", Number(g.dataset.plStop) === n));
     pane.style.setProperty("--c", rootColor(c.root));
     const ch = chFor(n);
@@ -14686,13 +14701,18 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
   }
   function evrHtml(v, home) {
     const mineName = v.side === "elves" ? "Elves" : "Reindeer";
-    const sub = v.over ? "The rope has stopped." : `You're on the ${mineName}, ${H(v.squad.name)} squad (${H(v.squad.home)})`;
+    const sub = v.over ? "The rope has stopped." : v.guest || !v.squad ? "" : `You're on the ${mineName}, ${H(v.squad.name)} squad (${H(v.squad.home)})`;
     // (your side on the left, as in the picture)
     const sideBox = (k, right) => k === "elves" ? (right ? `<span class="pl-rope-side r"><span class="num">${fmt(v.totals.elves)}</span><b>Elves</b>${ELF(20)}</span>` : `<span class="pl-rope-side">${ELF(20)}<b>Elves</b><span class="num">${fmt(v.totals.elves)}</span></span>`)
       : (right ? `<span class="pl-rope-side r"><span class="num">${fmt(v.totals.reindeer)}</span><b>Reindeer</b>${DEER(20)}</span>` : `<span class="pl-rope-side">${DEER(20)}<b>Reindeer</b><span class="num">${fmt(v.totals.reindeer)}</span></span>`);
     const L = v.side === "reindeer" ? "reindeer" : "elves", R = L === "elves" ? "reindeer" : "elves", todayOf = (k) => `${k === "elves" ? ELF(12) : DEER(12)} +${fmt(v.today[k])}`;
     const tally = `<div class="pl-rope-row">${sideBox(L, false)}<span class="pl-sp"></span>${v.started ? `<span class="pl-sub">Today ${todayOf(L)} · ${todayOf(R)}</span><span class="pl-sp"></span>` : `<span class="pl-sub">Starts Dec 1</span><span class="pl-sp"></span>`}${sideBox(R, true)}</div>`;
     const how = "Presents count for your side once Santa's Mailroom ships them. Letters, chapters, weekly quests and days played count too. Your squad's home counts double. Bots join whichever side is behind.";
+    if (v.guest) {
+      const gsub = v.over ? "The rope has stopped." : "Make an account to be recruited by the Elves or the Reindeer";
+      const gres = v.result ? `<div class="pl-banner ${v.result.winner || ""}">${v.result.winner ? sideIc(v.result.winner, 40) : ""}<div><div class="pl-bigh">${v.result.winner ? "The " + (v.result.winner === "elves" ? "Elves" : "Reindeer") + " Won Christmas 2026" : "A Tie for Christmas 2026"}</div><div class="pl-sub">${fmt(v.result.elves)} to ${fmt(v.result.reindeer)} points</div></div></div>` : "";
+      return `${head("Elves vs Reindeer " + tip(how), gsub)}${gres}${ropeScene(v)}${tally}${v.over ? "" : joinBar("evr", "Your side is picked at random when you make an account. Presents you ship, letters you answer and days of Santa's Quest you clear all pull the rope.")}`;
+    }
     if (home) return `<div class="pl-evr-home"><div class="pl-head"><div><h2 id="h-evr">Elves vs Reindeer ${tip(how)}</h2><p class="pl-sub">${sub}</p></div><button type="button" class="btn btn-sm" data-pl-evrpage>${ic("flag", 14)}Open</button></div>${ropeScene(v)}${tally}</div>`;
     const res = v.result ? `<div class="pl-banner ${v.result.winner || ""}">${v.result.winner ? sideIc(v.result.winner, 40) : ""}<div><div class="pl-bigh">${v.result.winner ? "The " + (v.result.winner === "elves" ? "Elves" : "Reindeer") + " Won Christmas 2026" : "A Tie for Christmas 2026"}</div><div class="pl-sub">${fmt(v.result.elves)} to ${fmt(v.result.reindeer)} points${v.result.topSquad ? " · top squad " + H(v.result.topSquad.name) : ""}${v.result.mvp ? " · most points " + H(v.result.mvp.displayName) + ", " + fmt(v.result.mvpN) : ""}</div></div></div>` : "";
     const m = v.mine || {};
@@ -14700,8 +14720,9 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
     const mine = `<div class="tw-mine"><div class="tw-pts"><b class="num">${fmt(m.points)}</b><span class="pl-sub">Your points for the ${mineName}</span></div>
       <div class="tw-sack">${SACK(44, m.sack)}<span><b class="num">${fmt(m.sack)}</b> ${m.sack === 1 ? "present" : "presents"} waiting to ship</span><button type="button" class="btn btn-sm${m.sack ? " btn-primary" : ""}" data-pl-mail>${ic("mail", 14)}Ship them</button></div></div>`;
     const wait = Math.max(0, (v.squadNext || 0) - Date.now());
-    // (15.169) each squad a row of four columns (name, home, points, the button or "Yours"), lined up row to row
-    const squads = `<div class="pl-squads">${v.squads.map((s) => `<div class="pl-sq${s.mine ? " me" : ""}"><span class="pl-sq-name">${sideIc(v.side, 16)}<b>${H(s.name)}</b></span><span class="pl-chip pl-sq-home">${H(s.home)}</span><span class="num pl-sq-n">${fmt(s.points)}</span><span class="pl-sq-act">${s.mine ? '<span class="pl-sq-mine">Yours</span>' : v.over ? "" : `<button type="button" class="btn btn-sm" data-pl-squad="${s.i}"${wait ? ` disabled title="You can change squads again ${H(waitText(wait))}"` : ""}>Join</button>`}</span></div>`).join("")}</div>${wait && !v.over ? `<p class="pl-fine">${ic("clock", 12)}You changed squads recently. You can change again ${H(waitText(wait))}.</p>` : ""}`;
+    // (15.169) each squad a row of columns (name, home, the button or "Yours"), lined up row to row; (2026-12-02, the user:
+    // "hide the numbers here for everyone") no squad's points
+    const squads = `<div class="pl-squads">${v.squads.map((s) => `<div class="pl-sq${s.mine ? " me" : ""}"><span class="pl-sq-name">${sideIc(v.side, 16)}<b>${H(s.name)}</b></span><span class="pl-chip pl-sq-home">${H(s.home)}</span><span class="pl-sq-act">${s.mine ? '<span class="pl-sq-mine">Yours</span>' : v.over ? "" : `<button type="button" class="btn btn-sm" data-pl-squad="${s.i}"${wait ? ` disabled title="You can change squads again ${H(waitText(wait))}"` : ""}>Join</button>`}</span></div>`).join("")}</div>${wait && !v.over ? `<p class="pl-fine">${ic("clock", 12)}You changed squads recently. You can change again ${H(waitText(wait))}.</p>` : ""}`;
     return `${head("Elves vs Reindeer " + tip(how), sub)}${res}${ropeScene(v)}${tally}${mine}
       <h3 class="pl-h3">${v.side === "elves" ? "Elf Workshops" : "Reindeer Squads"} ${tip("Your squad's home category counts double. You can change squads, but then you have to wait a day before changing again. Your side never changes.")}</h3>${squads}`;
   }
@@ -14743,6 +14764,7 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
     try { (window.requestIdleCallback || ((f) => setTimeout(f, 400)))(go, { timeout: 1500 }); } catch (e) { setTimeout(go, 400); }
   }
   async function open3D(n, o = {}) {
+    if (guest()) { P.in3d = false; askJoin("quest"); return; }
     const v = P.quest; if (!v || !v.chapters) return;
     const lastDone = v.chapters.reduce((a, c, i) => (c.cleared ? i + 1 : a), 0);
     n = Math.max(1, Math.min(v.chapters.length, Number(n) || nextOpen(v) + 1));
@@ -14780,6 +14802,7 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
   // ── a day's bonus round (round 6: on the site's own reader, below). This page shows only while the day loads, and
   // afterwards "You've played this one": once only, a present for each right answer and two more for all of them ──
   async function renderBonus(n) {
+    if (guest()) { P.chapterN = null; P.bonus = false; renderQuest(); askJoin("quest"); return; }
     const el = box(); setTitle("Bonus Round");
     if (el.dataset.plq !== "bonus" + n) el.innerHTML = `<div class="pl-page bq-page">${plSkel(2)}</div>`;
     // (once only: what the server says now, never a kept copy from before the round was played)
@@ -14861,7 +14884,7 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
     const crumbs = tabK ? "" : `<div class="pl-crumbs"><button type="button" class="btn btn-ghost btn-sm" data-pl-go="quest">${ic("left", 14)}Games</button></div>`;
     let inner;
     P.challenges = [];
-    if (xm) inner = card("pl-questmap", head(H(v.name), "", "") + (v.intro ? `<p class="pl-story">${H(v.intro)}</p>` : "") + mapHtml(v) + lostRow(v));
+    if (xm) inner = card("pl-questmap", head(H(v.name), "", "") + (v.intro ? `<p class="pl-story">${H(v.intro)}</p>` : "") + (v.guest ? joinBar("quest", "Make an account to play. A new day opens every day until Christmas Eve.") : "") + mapHtml(v) + lostRow(v));
     else if (P.questId === "passport") inner = card("pl-questmap", head(H(v.name), `${v.cleared} of ${v.chapters.length} stamps`) + (v.intro ? `<p class="pl-story">${H(v.intro)}</p>` : "") + stampsHtml(v));
     else {
       const list = v.chapters.map((c) => `<button type="button" class="pl-chapter${c.cleared ? " done" : ""}${c.open ? "" : " shut"}" data-pl-ch="${c.n}" ${c.open ? "" : "disabled"}><span class="pl-ch-n num">${c.n}</span><span class="pl-dot" style="--c:${rootColor(c.root)}"></span><span class="pl-grow">${H(c.title)}</span>${c.cleared ? `<span class="pl-ch-ok">${ic("check", 14)}${c.perfect ? " 5 of 5" : " " + c.best + " of 5"}</span>` : c.open ? `<span class="pl-sub">Play</span>` : `<span class="pl-sub">${ic("lock", 12)}</span>`}</button>`).join("");
@@ -14880,8 +14903,9 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
       if (!c || !c.open) return;   // (2026-11-30: a day still to come can't be clicked; testers get every day open)
       const pick = () => { P.stop = n; paintStop(el, v); };
       g.addEventListener("click", pick);
-      g.addEventListener("dblclick", () => { if (c && c.open) go("quest", { questId: "xmas", chapterN: n }); });
-      g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (P.stop === n && c && c.open) go("quest", { questId: "xmas", chapterN: n }); else pick(); } });
+      const play = () => { if (guest()) askJoin("quest"); else go("quest", { questId: "xmas", chapterN: n }); };
+      g.addEventListener("dblclick", () => { if (c && c.open) play(); });
+      g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); if (P.stop === n && c && c.open) play(); else pick(); } });
     });
   }
   async function renderChapter() {
@@ -15403,9 +15427,9 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
     const L = v.letter;
     P.mailRecent = v.recent || [];
     el.innerHTML = `${tabsHtml("mail")}<div class="pl-page ml-page">
-      <div class="ml-desk"><div class="ml-stat sack">${SACK(50, v.sack)}<div><b class="num" id="ml-sack">${fmt(v.sack)}</b><span>in your sack ${tip("You collect presents by powering present tossups. They count for your side once they're shipped. Each letter you answer right ships one.")}</span></div></div>
-        <div class="ml-stat"><b class="num" id="ml-shipped">${fmt(v.shipped)}</b><span>shipped</span></div><div class="ml-stat"><b class="num" id="ml-del">${fmt(v.delivered)}</b><span>letters answered</span></div></div>
-      ${v.started ? "" : `<p class="pl-note">${ic("bulb", 14)}The rope starts Dec 1. Until then you can try the mailroom, but nothing counts for your side.</p>`}
+      ${v.guest ? joinBar("mail", "Make an account to answer letters. Powering present tossups fills your sack, and each letter you answer ships a present.") : `<div class="ml-desk"><div class="ml-stat sack">${SACK(50, v.sack)}<div><b class="num" id="ml-sack">${fmt(v.sack)}</b><span>in your sack ${tip("You collect presents by powering present tossups. They count for your side once they're shipped. Each letter you answer right ships one.")}</span></div></div>
+        <div class="ml-stat"><b class="num" id="ml-shipped">${fmt(v.shipped)}</b><span>shipped</span></div><div class="ml-stat"><b class="num" id="ml-del">${fmt(v.delivered)}</b><span>letters answered</span></div></div>`}
+      ${v.started || v.guest ? "" : `<p class="pl-note">${ic("bulb", 14)}The rope starts Dec 1. Until then you can try the mailroom, but nothing counts for your side.</p>`}
       ${L ? `<article class="ml-letter" id="ml-letter" style="--c:${rootColor(L.root)}">
         <div class="ml-env" aria-hidden="true"><span class="ml-stamp"><svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 3l2.6 5.4 5.9.8-4.3 4.1 1 5.9L12 16.4 6.8 19.2l1-5.9L3.5 9.2l5.9-.8z" fill="currentColor"/></svg></span><span class="ml-from">From ${H(L.name)}${L.age ? ", " + L.age : ""}${L.town ? ", " + H(L.town) : ""}</span><span class="ml-to">To Santa, North Pole</span></div>
         <div class="ml-paper"><p class="ml-dear">Dear Santa,</p>${L.opening ? `<p>${H(L.opening)}</p>` : ""}${L.wish ? `<p class="ml-wish">${H(L.wish)}</p>` : ""}
@@ -15415,7 +15439,7 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
         <div class="ml-act" id="ml-act">
           <label class="ml-tag"><span class="ml-tag-ic" aria-hidden="true">${icx("gift", 16)}</span><input type="text" class="ml-tag-in" id="ml-ans" autocomplete="off" spellcheck="false" placeholder="${L.prompted ? "A little more specific" : "Write what it is on the gift tag"}" aria-label="What the present is"></label>
           <button type="button" class="btn btn-primary ml-pack" id="ml-send">Pack it</button>
-          <div class="ml-act-sub"><button type="button" class="btn btn-sm" id="ml-more">${icx("plus", 13)}Another clue</button><span class="pl-sp"></span><button type="button" class="btn btn-ghost btn-sm" id="ml-skip">Skip this letter</button></div>
+          <div class="ml-act-sub"><button type="button" class="btn btn-sm" id="ml-more">${icx("plus", 13)}Another clue</button>${v.guest ? "" : `<span class="pl-sp"></span><button type="button" class="btn btn-ghost btn-sm" id="ml-skip">Skip this letter</button>`}</div>
         </div>
       </article>` : !v.sack ? `<div class="hcard pl-card ml-empty">${SACK(70, 0)}<h3>Your Sack Is Empty</h3><p class="pl-sub">Letters come in when you have presents to ship. Power a present tossup to put one in your sack.</p><button type="button" class="btn btn-primary" id="ml-play">${ic("play", 14)}Play tossups</button></div>` : `<p class="pl-sub">No letters right now. Try again in a moment.</p>`}
       ${(v.recent || []).length ? `<section class="hcard pl-card ml-recent">${head("Recent Letters", "")}<div class="ml-rlist">${v.recent.map((r, i) => `<button type="button" class="ml-rrow" data-ml-old="${i}"${r.letter ? "" : " disabled"}><span class="ml-rav" aria-hidden="true">${H((r.name || "?")[0])}</span><span class="pl-grow"><b>${H(r.name)}</b><span class="pl-sub">${H(r.present ? r.present + " " + r.answer : r.answer)}</span></span>${r.shipped ? `<span class="pl-chip ok">${icx("gift", 12)}Shipped</span>` : ""}<span class="pl-sub ml-rwhen">${relTime(r.at)}</span></button>`).join("")}</div></section>` : ""}
@@ -15441,10 +15465,11 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
     const more = el.querySelector("#ml-more"), send = el.querySelector("#ml-send"), inp = el.querySelector("#ml-ans"), skip = el.querySelector("#ml-skip");
     const reveal = () => { if (shown >= L.clues.length) return; el.querySelector(`.ml-clue[data-k="${shown}"]`)?.classList.add("shown"); shown++; if (shown >= L.clues.length) more.disabled = true; inp.focus(); };
     more.onclick = reveal;
-    skip.onclick = async () => { skip.disabled = true; let n = null; try { n = await post("mail/skip"); } catch (e) {} renderMail(n && !n.error ? n : null); };
+    if (skip) skip.onclick = async () => { skip.disabled = true; let n = null; try { n = await post("mail/skip"); } catch (e) {} renderMail(n && !n.error ? n : null); };
     const answer = async () => {
       if (done) return;
       const said = inp.value.trim(); if (!said) { inp.focus(); return; }
+      if (v.guest) { askJoin("mail"); return; }
       send.disabled = more.disabled = inp.disabled = skip.disabled = true;
       let r = null; try { r = await post("mail", { key: L.key, answer: said, clue: shown }); } catch (e) { r = { error: errText(e) }; }
       if (r && r.status === "prompt") { send.disabled = inp.disabled = skip.disabled = false; more.disabled = shown >= L.clues.length; inp.value = ""; inp.placeholder = "A little more specific"; inp.focus(); return; }
@@ -15791,6 +15816,8 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
     el.querySelectorAll("[data-pl-mail]").forEach((b) => b.addEventListener("click", () => goEvent("mail")));
     el.querySelectorAll("[data-pl-hunt]").forEach((b) => b.addEventListener("click", () => goEvent("hunt")));
     el.querySelectorAll("[data-pl-evrpage]").forEach((b) => b.addEventListener("click", () => goEvent("evr")));
+    el.querySelectorAll("[data-pl-join]").forEach((b) => b.addEventListener("click", () => askJoin(b.dataset.plJoin)));
+    el.querySelectorAll("[data-pl-signin]").forEach((b) => b.addEventListener("click", () => { try { openAccount("signin"); } catch (e) {} }));
     el.querySelectorAll("[data-pl-go]").forEach((b) => b.addEventListener("click", () => { const t = b.dataset.plGo; if (document.querySelector("#games-screen.active")) goTab(t); else goEvent(t === "mail" || t === "evr" || t === "passport" ? t : "quest"); }));
   }
 
@@ -15838,7 +15865,7 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
     hi._plFit.observe(hi); for (const k of hi.children) hi._plFit.observe(k);
   }
   async function onAdvent(adv) {
-    if (!(on() || early()) || !adv) return;
+    if (!(see() || early()) || !adv) return;
     huntWatch();
     const home = adv.closest("#title-screen") || document.getElementById("title-screen");
     // the signs, standing in a snowy floor along the bottom of the home (in front of the page, which gets room to scroll
@@ -16004,6 +16031,832 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
 })();
 
 
+;/* ── fmtjudge.js (bundled by build-update) ── */
+// (15.171) The other quiz formats' answer judge (formats.js, web/formats.mjs): Science Bowl's short answers and the
+// board's clues. One file for both: the page judges at once (no round trip) and the server judges again before it
+// gives XP. A classic script in the page (window.QBFmtJudge); imported by the server for its side effect
+// (globalThis.QBFmtJudge). Quizbowl's own checker (src/main/answerChecker.js) is not used: these answer lines are
+// plain ("MITOCHONDRIA (ACCEPT: MITOCHONDRION)", "12", "1 AND 3"), with no bold or underlined required parts.
+(function () {
+  "use strict";
+  const WORD_NUM = { zero: 0, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, thirteen: 13, fourteen: 14, fifteen: 15, sixteen: 16, seventeen: 17, eighteen: 18, nineteen: 19, twenty: 20, thirty: 30, forty: 40, fifty: 50, sixty: 60, seventy: 70, eighty: 80, ninety: 90, hundred: 100, thousand: 1000 };
+  const fold = (s) => String(s == null ? "" : s).normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+  // lower case, no accents, punctuation to spaces (a decimal point, a slash and a minus kept between digits), no leading article
+  function norm(s) {
+    let t = String(s == null ? "" : s).replace(/π/g, " pi ").replace(/√/g, " root ");
+    t = fold(t).toLowerCase().replace(/[‘’`]/g, "'").replace(/[“”]/g, '"').replace(/[–—−]/g, "-");
+    t = t.replace(/(^|[\s(])-\s+(?=\d)/g, "$1-").replace(/(^|[\s(])\+\s*(?=\d)/g, "$1plus");   // "– 3" is −3; a sign said ("+5") counts
+    t = t.replace(/(\d)[,](?=\d{3}\b)/g, "$1");   // 1,000 → 1000
+    t = t.replace(/(\d)\s*\/\s*(\d)/g, "$1/$2").replace(/(^|\s)-(?=\d)/g, "$1~");
+    t = t.replace(/(\d)\.(\d)/g, "$1\u2024$2").replace(/[^a-z0-9\u2024/~' ]+/g, " ").replace(/\u2024/g, ".").replace(/~/g, "-").replace(/'/g, "");
+    t = t.replace(/\s+/g, " ").trim().replace(/^(the|a|an) /, "");
+    return t;
+  }
+  function lev(a, b, cap) {
+    if (Math.abs(a.length - b.length) > cap) return cap + 1;
+    let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i]; let best = i;
+      for (let k = 1; k <= b.length; k++) { cur[k] = Math.min(prev[k] + 1, cur[k - 1] + 1, prev[k - 1] + (a[i - 1] === b[k - 1] ? 0 : 1)); if (cur[k] < best) best = cur[k]; }
+      if (best > cap) return cap + 1;
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  // a number said or written: 12, -3.5, 3/4, "twelve", 1e5, 2 x 10^3 (as 2000 when written out)
+  function numOf(s) {
+    const t = norm(s);
+    if (!t) return null;
+    const m = /^(-?\d+(?:\.\d+)?)(?:\/(\d+(?:\.\d+)?))?(?:\s*(?:x|times)\s*10\s*\^?\s*(-?\d+))?(?:e(-?\d+))?\b/.exec(t.replace(/\s*\^\s*/g, "^"));
+    if (m) { let v = parseFloat(m[1]); if (m[2]) v /= parseFloat(m[2]); if (m[3]) v *= Math.pow(10, parseInt(m[3])); if (m[4]) v *= Math.pow(10, parseInt(m[4])); return isFinite(v) ? v : null; }
+    const w = t.split(" ");
+    if (w.every((x) => x in WORD_NUM || x === "and") && w.some((x) => x in WORD_NUM)) {
+      let total = 0, cur = 0;
+      for (const x of w) { if (x === "and") continue; const v = WORD_NUM[x]; if (v === 100) cur = (cur || 1) * 100; else if (v === 1000) { total += (cur || 1) * 1000; cur = 0; } else cur += v; }
+      return total + cur;
+    }
+    return null;
+  }
+  // "1, 3 AND 4" / "1 and 3" / "W, Y": the list a "which of the following" answer names, order free
+  function listOf(s) {
+    const t = norm(s).replace(/\b(and|or|only|both|all|of|the|statements?|choices?)\b/g, " ");
+    const parts = t.split(/[ ,;]+/).filter(Boolean);
+    if (parts.length < 2) return null;
+    if (parts.every((p) => /^\d+$/.test(p))) return parts.map(Number).sort((a, b) => a - b).join(",");
+    if (parts.every((p) => /^(i{1,3}|iv|v|vi{0,3})$/.test(p))) return parts.sort().join(",");
+    return null;
+  }
+  // the answer line's parts: "MITOCHONDRIA (ACCEPT: MITOCHONDRION; DO NOT ACCEPT: CELL)" → main + accepts (+ rejects)
+  function linesOf(answer, accept) {
+    const a = String(answer || "");
+    const acc = [], rej = [];
+    // a note in brackets ("(ACCEPT: …; DO NOT ACCEPT: …)"); other brackets are the answer's own ("(3, 2)", "[–10, 5)")
+    const split = (x) => { const parts = x.split(/\s+or\s+|;/i); return parts.flatMap((p) => (/^[\s\d,.\-–−]+$/.test(p) ? [p] : p.split(/,/))); };
+    const main = a.replace(/\(([^)]*)\)|\[([^\]]*)\]/g, (all, p1, p2) => {
+      const inner = p1 != null ? p1 : p2;
+      if (!/^\s*(do not accept|don'?t accept|reject|accept|also accept|prompt|read|note|or)\b/i.test(inner)) return all;
+      for (const piece of inner.split(/;/)) {
+        const m = /^\s*(do not accept|don'?t accept|reject)\s*:?\s*(.*)$/i.exec(piece);
+        const n = /^\s*(accept|also accept|or|prompt on)\s*:?\s*(.*)$/i.exec(piece);
+        if (m) rej.push(...split(m[2])); else if (n && !/^prompt/i.test(n[1])) acc.push(...split(n[2]));
+      }
+      return " ";
+    }).trim();
+    for (const x of Array.isArray(accept) ? accept : []) acc.push(x);
+    const mains = [main, ...main.split(/\s+or\s+|\s*\/\s*(?=[a-z])/i)].map((x) => x.trim()).filter(Boolean);
+    return { mains: [...new Set(mains)], accepts: [...new Set(acc.map((x) => x.trim()).filter(Boolean))], rejects: rej.map((x) => x.trim()).filter(Boolean) };
+  }
+  // the judge: { correct, why } ("exact", "number", "list", "close", "words")
+  function judge(said, answer, accept) {
+    const s = norm(said);
+    if (!s) return { correct: false, why: "empty" };
+    const L = linesOf(answer, accept);
+    if (L.rejects.some((r) => norm(r) === s)) return { correct: false, why: "rejected" };
+    const all = [...L.mains, ...L.accepts];
+    const sl = listOf(said);
+    for (const cand of all) {
+      const c = norm(cand);
+      if (!c) continue;
+      if (c === s) return { correct: true, why: "exact" };
+      // a list ("1 AND 3"): the same items, in any order, and nothing else
+      const cl = listOf(cand);
+      if (cl) { if (sl && cl === sl) return { correct: true, why: "list" }; continue; }
+      // several numbers (a point "(3, 2)", a triple): only exactly those, in that order
+      if ((c.match(/-?\d+(\.\d+)?/g) || []).length > 1 && !/^-?\d+(\.\d+)?\/\d+/.test(c)) continue;
+      // a number: the same value (units optional; 0.5 = 1/2; within a part in a thousand for long decimals)
+      const cn = numOf(cand), sn = numOf(said);
+      if (cn != null && sn != null) {
+        if (Math.abs(cn - sn) <= Math.max(1e-9, Math.abs(cn) * 1e-3 * (/\.\d{3,}/.test(cand) ? 1 : 0))) {
+          // the units, if both said them, must agree
+          const cu = c.replace(/^[-\d./ x^e]+/, "").trim(), su = s.replace(/^[-\d./ x^e]+/, "").trim();
+          if (!su || !cu || su === cu || lev(su, cu, 2) <= 2 || cu.startsWith(su) || su.startsWith(cu)) return { correct: true, why: "number" };
+        }
+        continue;
+      }
+      if (/^\d/.test(c) || /^\d/.test(s)) continue;
+      // close spelling: a typo or two by length (never for short answers)
+      const cap = c.length >= 12 ? 2 : c.length >= 6 ? 1 : 0;
+      if (cap && s[0] === c[0] && lev(s, c, cap) <= cap) return { correct: true, why: "close" };
+      // the answer's words all said (a person's last name alone counts for a two or three word name)
+      const cw = c.split(" "), sw = s.split(" ");
+      if (cw.length >= 2 && cw.every((w) => sw.some((x) => x === w || (w.length >= 6 && lev(x, w, 1) <= 1))) && sw.length <= cw.length + 2) return { correct: true, why: "words" };
+      if (cw.length >= 2 && cw.length <= 3 && /^[A-Z][a-z'’-]+( [A-Z][a-z'’.-]+){1,2}$/.test(cand.trim()) && sw.length === 1 && sw[0] === cw[cw.length - 1] && sw[0].length >= 4) return { correct: true, why: "words" };   // a person written in Title Case
+    }
+    return { correct: false, why: "no" };
+  }
+  const api = { judge, norm, numOf, linesOf };
+  if (typeof window !== "undefined") window.QBFmtJudge = api;
+  globalThis.QBFmtJudge = api;
+})();
+
+
+;/* ── formats.js (bundled by build-update) ── */
+// (15.171) The quiz formats beyond quizbowl, for testers on the website (server.js featuresOf "preview", app.js
+// canPreview, html.pv): Science Bowl, Trivia and the Board, from question sets that are free to use (web/formats.mjs,
+// data/formats.db). A switcher beside the wordmark picks the format; the home's cards, and Tossups, Bonuses, Search,
+// Stats, Review and Starred, then belong to that format (app.js goTo asks QBFormats.intercept). Solo only: rooms stay
+// quizbowl. Each format keeps its own stats; right answers give XP toward the one level (play.mjs).
+// Loaded before app.js (like play.js): app.js's helpers (API, Account, escapeHtml, ic, showScreen, goHome …) are reached
+// only inside functions, at run time.
+(function () {
+  "use strict";
+  const H = (s) => escapeHtml(String(s == null ? "" : s));
+  const fmtN = (n) => Number(n || 0).toLocaleString();
+  const pct = (a, b) => (b ? Math.round((100 * a) / b) + "%" : "–");
+  const svg = (inner, s = 18) => `<svg viewBox="0 0 24 24" width="${s}" height="${s}" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${inner}</svg>`;
+  const ICON = {
+    quizbowl: '<circle cx="12" cy="13" r="7"/><path d="M12 13V9.5M9.5 3h5M12 3v3"/>',
+    scibowl: '<path d="M9 3h6M10 3v6l-5.2 9.1A2 2 0 0 0 6.5 21h11a2 2 0 0 0 1.7-2.9L14 9V3"/><path d="M7.5 15h9"/>',
+    trivia: '<circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8 1c0 1.7-2.4 2.2-2.4 3.7M12 17.2v.1"/>',
+    board: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9.5h18M9 4v16M15 4v16"/>',
+    chev: '<path d="m7 10 5 5 5-5"/>', check: '<path d="m5 12.5 4.5 4.5L19 7.5"/>',
+    star: '<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z"/>',
+  };
+  const FMT = {
+    quizbowl: { name: "Quizbowl", blurb: "Tossups and bonuses read clue by clue, buzz when you know it" },
+    scibowl: { name: "Science Bowl", path: "sciencebowl", blurb: "Science and math in quick tossups and bonuses, multiple choice or short answer" },
+    trivia: { name: "Trivia", path: "trivia", blurb: "Quick multiple choice questions on everything" },
+    board: { name: "Board", path: "board", blurb: "Six categories, five values each. Pick a square and answer" },
+  };
+  const ORDER = ["quizbowl", "scibowl", "trivia", "board"];
+  const BY_PATH = { sciencebowl: "scibowl", trivia: "trivia", board: "board" };
+  const VIEWS = { play: "Play", search: "Search", review: "Review", starred: "Starred", stats: "Stats" };
+  const SB_SUBJ_COLOR = { Biology: "#56d364", Chemistry: "#e3b341", "Earth and Space": "#39c5cf", Energy: "#ff7b72", Math: "#bc8cff", Physics: "#58a6ff", "General Science": "#8b949e", "Computer Science": "#f778ba" };
+  const LETTERS = ["W", "X", "Y", "Z"];
+
+  const ls = { get(k, d) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} } };
+  const pvOn = () => document.documentElement.classList.contains("pv");
+  const allowed = () => { try { return typeof canPreview === "function" ? canPreview() : pvOn(); } catch (e) { return false; } };
+  // the chosen format: kept in this browser ("qb-format"); quizbowl unless a tester picked another
+  let current = (() => { try { const f = localStorage.getItem("qb-format"); return f && FMT[f] ? f : "quizbowl"; } catch (e) { return "quizbowl"; } })();
+  const active = () => (pvOn() && current !== "quizbowl" ? current : null);
+
+  // ── kept reads: a page paints at once from what this browser saw last, then the server's answer replaces it ──
+  const KEEP = new Map();
+  const keepKey = (p) => { let u = ""; try { u = (Account.user && (Account.user.handle || Account.user.email)) || ""; } catch (e) {} return "qb-fmk:" + u + ":" + p; };
+  const kept = (p) => { const k = keepKey(p); if (KEEP.has(k)) return KEEP.get(k); try { const s = localStorage.getItem(k); if (s) { const v = JSON.parse(s); KEEP.set(k, v); return v; } } catch (e) {} return null; };
+  const keep = (p, v) => { if (!v || v.error) return; const k = keepKey(p); KEEP.set(k, v); try { const s = JSON.stringify(v); if (s.length < 200000) localStorage.setItem(k, s); } catch (e) {} };
+  const get = (p) => API.get("/api/fmt/" + p).then((v) => { keep(p, v); return v; });
+  // a page that couldn't get its questions: the app with no internet, or the server away
+  const offlineMsg = (e) => (e && (e.offline || /internet|offline|reach/i.test(e.message || "")) ? `<b>No internet</b>${H(FMT[F.fmt] ? FMT[F.fmt].name : "This format")} plays online for now. Connect and try again.` : `<b>Couldn't reach the server</b>Try again in a moment.`);
+  const post = (p, b) => API.post("/api/fmt/" + p, b || {});
+
+  // ── settings, a set a format ──
+  const DEFAULTS = {
+    scibowl: { subjects: [], levels: [], mode: "round", speed: "normal" },
+    trivia: { subjects: [], levels: [], styles: [], timer: true, round: 10 },
+    board: {},
+  };
+  const setupOf = (f) => ({ ...DEFAULTS[f], ...(ls.get("qb-fmt-setup", {})[f] || {}) });
+  const saveSetup = (f, s) => { const all = ls.get("qb-fmt-setup", {}); all[f] = s; ls.set("qb-fmt-setup", all); };
+
+  // ═══ the switcher ═══
+  function switcherHtml() {
+    const f = FMT[current] ? current : "quizbowl";
+    return `<span class="tb-fmt-ic">${svg(ICON[f], 16)}</span><span class="tb-fmt-name">${H(FMT[f].name)}</span><span class="tb-fmt-chev">${svg(ICON.chev, 14)}</span>`;
+  }
+  function mountSwitcher() {
+    if (document.getElementById("tb-fmt")) return;
+    const brand = document.getElementById("tb-brand"); if (!brand) return;
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "tb-fmt"; b.id = "tb-fmt"; b.setAttribute("aria-haspopup", "menu"); b.setAttribute("aria-expanded", "false"); b.title = "Quiz format";
+    b.innerHTML = switcherHtml();
+    brand.after(b);
+    b.addEventListener("click", (e) => { e.stopPropagation(); toggleMenu(b); });
+  }
+  let menu = null;
+  function closeMenu() {
+    if (!menu) return; const m = menu; menu = null;
+    document.getElementById("tb-fmt")?.setAttribute("aria-expanded", "false");
+    m.classList.remove("open"); setTimeout(() => m.remove(), 150);
+  }
+  function toggleMenu(b) {
+    if (menu) { closeMenu(); return; }
+    menu = document.createElement("div"); menu.className = "fmt-menu"; menu.setAttribute("role", "menu");
+    menu.innerHTML = ORDER.map((f) => `<button type="button" role="menuitemradio" aria-checked="${f === current}" data-fmt-pick="${f}"><span class="fm-ic">${svg(ICON[f], 17)}</span><span><b>${H(FMT[f].name)}</b><small>${H(FMT[f].blurb)}</small></span><span class="fm-on">${f === current ? svg(ICON.check, 16) : ""}</span></button>`).join("");
+    document.body.appendChild(menu);
+    const r = b.getBoundingClientRect();
+    menu.style.top = r.bottom + 6 + "px"; menu.style.left = Math.max(12, Math.min(r.left, innerWidth - menu.offsetWidth - 12)) + "px";
+    b.setAttribute("aria-expanded", "true");
+    requestAnimationFrame(() => menu && menu.classList.add("open"));
+    menu.querySelector(`[data-fmt-pick="${current}"]`)?.focus();
+  }
+  document.addEventListener("click", (e) => {
+    const pick = e.target.closest && e.target.closest("[data-fmt-pick]");
+    if (pick) { const f = pick.dataset.fmtPick; closeMenu(); choose(f); return; }
+    if (menu && !e.target.closest(".fmt-menu")) closeMenu();
+  });
+  document.addEventListener("keydown", (e) => { if (menu && e.key === "Escape") { closeMenu(); document.getElementById("tb-fmt")?.focus(); } }, true);
+  function setFormat(f) {
+    current = FMT[f] ? f : "quizbowl";
+    try { localStorage.setItem("qb-format", current); } catch (e) {}
+    if (current === "quizbowl") delete document.documentElement.dataset.fmt; else document.documentElement.dataset.fmt = current;
+    const b = document.getElementById("tb-fmt"); if (b) b.innerHTML = switcherHtml();
+    paintHome();
+  }
+  // a format picked: its home (or, on the formats page, the same view in the new format)
+  function choose(f) {
+    const onPage = !!document.querySelector("#formats-screen.active");
+    setFormat(f);
+    if (f === "quizbowl") { if (!document.querySelector("#title-screen.active")) goHome(); return; }
+    if (onPage) { open(f, F.view === "play" ? "play" : F.view); return; }
+    if (!document.querySelector("#title-screen.active")) goHome();
+  }
+
+  // ═══ the home ═══
+  function homeCardsHtml(f) {
+    const info = kept("info"), fi = info && info.formats && info.formats[f];
+    const rv = kept("review?format=" + f), nRev = rv && rv.items ? rv.items.length : 0;
+    const count = fi && fi.count ? `<span class="num">${fmtN(fi.count)} questions</span>` : "";
+    const b = (go, label, extra = "", cls = "btn-lg") => `<button type="button" class="btn ${cls}" data-fmt-go="${go}"${extra}>${label}</button>`;
+    let play;
+    if (f === "scibowl") play = `<div class="row2">${b("play:round", "Round")}${b("play:tossups", "Tossups")}</div>`;
+    else if (f === "trivia") play = `<div class="row2">${b("play:round", "Ten Questions")}${b("play:endless", "Endless")}</div>`;
+    else play = b("play", "New Board");
+    const srcs = info && info.sources ? info.sources.filter((s) => s.format === f) : [];
+    return `<section class="hcard" aria-labelledby="fh-play"><h2 id="fh-play">${H(FMT[f].name)}</h2>${play}
+        <div class="row2">${b("review", `${ic("review", 16)}Review${nRev ? ` <span class="num">${nRev}</span>` : ""}`, "", "btn-md")}${b("stats", `${ic("chart", 16)}Statistics`, "", "btn-md")}</div></section>
+      <section class="hcard" aria-labelledby="fh-db"><h2 id="fh-db">Questions</h2>${b("search", `${ic("search", 17)}Search questions`)}${b("starred", `${ic("bookmark", 16)}Starred`, "", "btn-md")}</section>
+      <p class="fmt-src">${count}${srcs.length ? (count ? " from " : "From ") + srcs.map((s) => (s.url ? `<a href="${H(s.url)}" target="_blank" rel="noopener">${H(s.name)}</a>` : H(s.name))).join(", ") + "." : ""}</p>`;
+  }
+  function paintHome() {
+    const inner = document.querySelector("#title-screen .home-inner"); if (!inner) return;
+    let box = document.getElementById("fmt-home");
+    if (!box) {
+      const qb = inner.querySelector(".home-cards"); if (!qb) return;
+      box = document.createElement("div"); box.className = "home-cards fmt-cards"; box.id = "fmt-home"; qb.after(box);
+    }
+    const f = active();
+    box.innerHTML = f ? homeCardsHtml(f) : "";
+  }
+  document.addEventListener("click", (e) => {
+    const g = e.target.closest && e.target.closest("[data-fmt-go]"); if (!g || !active()) return;
+    const [view, mode] = g.dataset.fmtGo.split(":");
+    open(active(), view, mode ? { mode } : {});
+  });
+
+  // ═══ the page ═══
+  const F = { fmt: null, view: "play", opts: {} };
+  function ensureScreen() {
+    if (document.getElementById("formats-screen")) return;
+    const s = document.createElement("div"); s.id = "formats-screen"; s.className = "screen";
+    s.innerHTML = `<div class="top-bar page-head"><div class="top-bar-left"><span class="top-bar-title" id="fmt-title">Play</span></div><div class="top-bar-right"><button type="button" class="btn btn-ghost" id="btn-fmt-home">${ic("left", 16)}Back</button></div></div><div class="formats-container" id="formats-container"></div>`;
+    const games = document.getElementById("games-screen");
+    (games ? games.parentNode : document.body).insertBefore(s, games ? games.nextSibling : null);
+    s.querySelector("#btn-fmt-home").addEventListener("click", () => { stopPlay(); goHome(); });
+  }
+  function open(f, view = "play", opts = {}) {
+    if (!allowed() || !FMT[f] || f === "quizbowl") return false;
+    if (current !== f) setFormat(f);
+    ensureScreen();
+    stopPlay();
+    F.fmt = f; F.view = VIEWS[view] ? view : "play"; F.opts = opts || {};
+    if (!document.querySelector("#formats-screen.active")) showScreen("formats");
+    render();
+    try { window.qbWebPathSync && window.qbWebPathSync(); } catch (e) {}
+    return true;
+  }
+  function webPath() { return "/" + (FMT[F.fmt] && FMT[F.fmt].path ? FMT[F.fmt].path : "") + (F.view && F.view !== "play" ? "/" + F.view : ""); }
+  // an address: /sciencebowl, /trivia/search, /board/stats …
+  function route(seg) {
+    const f = BY_PATH[seg[0]]; if (!f) return false;
+    return open(f, seg[1] && VIEWS[seg[1]] ? seg[1] : "play");
+  }
+  // app.js goTo: with a format chosen, its pages answer Tossups, Bonuses, Search, Starred, Stats and Review
+  function intercept(target) {
+    const f = active(); if (!f || !allowed()) return false;
+    const map = { "practice-tossups": ["play", { mode: f === "trivia" ? "round" : "tossups" }], "practice-bonuses": ["play", { mode: "round" }], "db-search": ["search"], "db-starred": ["starred"], stats: ["stats"], review: ["review"] };
+    const m = map[target]; if (!m) return false;
+    open(f, m[0], m[1] || {});
+    return true;
+  }
+  function tabsHtml() {
+    return `<nav class="fmt-tabs" aria-label="${H(FMT[F.fmt].name)}">${Object.entries(VIEWS).map(([k, t]) => `<button type="button" data-fmt-tab="${k}"${k === F.view ? ' aria-current="page"' : ""}>${H(t)}</button>`).join("")}</nav>`;
+  }
+  function render() {
+    const box = document.getElementById("formats-container"); if (!box || !F.fmt) return;
+    const t = document.getElementById("fmt-title"); if (t) t.textContent = VIEWS[F.view];
+    try { updateTopbar(); } catch (e) {}
+    box.innerHTML = `<div class="fmt-page">${tabsHtml()}<div id="fmt-body"></div>${sourcesHtml()}</div>`;
+    const body = box.querySelector("#fmt-body");
+    ({ play: renderPlay, search: renderSearch, review: renderReview, starred: renderStarred, stats: renderStats })[F.view](body);
+    try { webTitleSync(); } catch (e) {}
+  }
+  document.addEventListener("click", (e) => { const t = e.target.closest && e.target.closest("[data-fmt-tab]"); if (t) { stopPlay(); F.view = t.dataset.fmtTab; F.opts = {}; render(); try { window.qbWebPathSync(); } catch (er) {} } });
+  function sourcesHtml() {
+    const info = kept("info"), list = info && info.sources ? info.sources.filter((s) => s.format === F.fmt) : [];
+    if (!list.length) return "";
+    return `<p class="fmt-sources">Questions from ${list.map((s) => `${s.url ? `<a href="${H(s.url)}" target="_blank" rel="noopener">${H(s.name)}</a>` : H(s.name)}${s.license ? " (" + H(s.license) + ")" : ""}`).join(", ")}.${list.some((s) => s.note) ? " " + [...new Set(list.map((s) => s.note).filter(Boolean))].map(H).join(" ") : ""}</p>`;
+  }
+  const loadInfo = () => get("info").then((v) => {
+    if (active()) paintHome();
+    const page = document.querySelector("#formats-screen.active .fmt-page");
+    if (page && !page.querySelector(".fmt-sources")) page.insertAdjacentHTML("beforeend", sourcesHtml());
+    return v;
+  }).catch(() => kept("info"));
+
+  // ═══ shared pieces ═══
+  const subjColor = (q) => (q.format === "scibowl" ? SB_SUBJ_COLOR[q.subject] || "var(--accent)" : "var(--accent)");
+  const levelName = (q) => (q.format === "scibowl" ? (q.level === 1 ? "Middle school" : "High school") : q.format === "trivia" ? ["", "Easy", "Medium", "Hard"][q.level] || "" : q.value ? fmtN(q.value) : "");
+  const styleName = (q) => (q.style === "mc" ? "Multiple choice" : q.style === "tf" ? "True or false" : "Short answer");
+  function headHtml(q, extra = "") {
+    const parts = [];
+    if (q.format === "scibowl") parts.push(`<b>${q.kind === "bonus" ? "Bonus" : "Tossup"}</b>`);
+    if (q.subject) parts.push(`<span class="fmt-subj">${H(q.subject)}</span>`);
+    if (q.format !== "board") parts.push(H(styleName(q)));
+    const lv = levelName(q); if (lv) parts.push(H(lv));
+    return `<div class="fmt-qhead" style="--fc:${subjColor(q)}">${parts.join('<span class="fmt-sep"></span>')}${extra}</div>`;
+  }
+  const answerText = (q) => (q.style === "mc" || q.style === "tf") && q.choices ? (q.format === "scibowl" ? LETTERS[q.answerIndex] + ") " : "") + q.choices[q.answerIndex] : q.answer;
+  const alsoHtml = (q) => (Array.isArray(q.accept) && q.accept.length ? `<div class="fmt-answer"><span>Also right</span>${H(q.accept.slice(0, 5).join(", "))}${q.accept.length > 5 ? " …" : ""}</div>` : "");
+  const srcLine = (q) => (q.source ? `<p class="fmt-src">${q.url ? `<a href="${H(q.url)}" target="_blank" rel="noopener">${H(q.source)}</a>` : H(q.source)}${q.license ? " · " + H(q.license) : ""}</p>` : "");
+  let STARS = new Set(ls.get("qb-fmt-stars", []));
+  function loadStars() { return get("starred").then((v) => { if (v && Array.isArray(v.ids)) { STARS = new Set(v.ids); ls.set("qb-fmt-stars", v.ids); } return v; }).catch(() => null); }
+  function starBtn(q) { const on = STARS.has(q.id); return `<button type="button" class="btn btn-sm btn-icon fmt-star${on ? " on" : ""}" data-fmt-star="${q.id}" title="${on ? "Unstar" : "Star"}" aria-label="${on ? "Unstar" : "Star"}" aria-pressed="${on}">${svg(ICON.star, 16)}</button>`; }
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest && e.target.closest("[data-fmt-star]"); if (!b) return;
+    const id = Number(b.dataset.fmtStar), on = !STARS.has(id);
+    if (on) STARS.add(id); else STARS.delete(id);
+    ls.set("qb-fmt-stars", [...STARS]);
+    document.querySelectorAll(`[data-fmt-star="${id}"]`).forEach((x) => { x.classList.toggle("on", on); x.setAttribute("aria-pressed", on); x.title = on ? "Unstar" : "Star"; x.setAttribute("aria-label", x.title); });
+    post("star", { id, on }).catch(() => {});
+  });
+  let xpTimer = 0;
+  function xpGained() { clearTimeout(xpTimer); xpTimer = setTimeout(() => { try { window.QBPlay?.loadMe?.(true).catch(() => {}); } catch (e) {} }, 1500); }
+
+  // ═══ play ═══
+  const P = { items: [], i: 0, q: null, part: "tossup", phase: "idle", words: [], shown: 0, tick: 0, deadline: 0, early: false, score: null, round: 0, mode: null, ids: null, board: null, cell: null, fetching: null };
+  function stopPlay() { clearInterval(P.tick); P.tick = 0; cancelAnimationFrame(P.raf); P.raf = 0; P.phase = "idle"; document.querySelector(".fmt-clue")?.remove(); }
+  const newScore = () => ({ pts: 0, heard: 0, right: 0, tu: [0, 0], bo: [0, 0], neg: 0, run: 0, best: 0, xp: 0 });
+  function renderPlay(body) {
+    P.mode = F.opts.mode || P.mode || (F.fmt === "trivia" ? "round" : F.fmt === "scibowl" ? "round" : null);
+    P.ids = F.opts.ids || null;
+    if (F.fmt === "board") return renderBoard(body);
+    const s = setupOf(F.fmt);
+    body.innerHTML = `<div class="fmt-bar"><div class="fmt-what"><span id="fmt-what"></span><button type="button" class="fmt-linkbtn" id="fmt-setup-btn">Change</button></div><div class="fmt-score" id="fmt-score"></div></div>
+      <div class="fmt-card fmt-setup" id="fmt-setup" hidden></div>
+      <div class="fmt-card" id="fmt-stage"></div>`;
+    P.score = newScore(); P.items = []; P.i = 0; P.q = null; P.round = 0;
+    paintWhat(); paintScore(); paintSetup(s);
+    body.querySelector("#fmt-setup-btn").addEventListener("click", () => { const el = document.getElementById("fmt-setup"); el.hidden = !el.hidden; document.getElementById("fmt-setup-btn").textContent = el.hidden ? "Change" : "Done"; });
+    startPrompt();
+  }
+  function paintWhat() {
+    const el = document.getElementById("fmt-what"); if (!el) return;
+    const s = setupOf(F.fmt), bits = [];
+    if (P.ids) bits.push(`<b>${P.ids.length} chosen question${P.ids.length === 1 ? "" : "s"}</b>`);
+    else {
+      bits.push(`<b>${s.subjects.length ? H(s.subjects.length <= 2 ? s.subjects.join(", ") : s.subjects.slice(0, 2).join(", ") + " and " + (s.subjects.length - 2) + " more") : F.fmt === "scibowl" ? "Every subject" : "Every category"}</b>`);
+      if (F.fmt === "scibowl") { if (s.levels.length === 1) bits.push(s.levels[0] === 1 ? "Middle school" : "High school"); bits.push(P.mode === "tossups" ? "Tossups only" : "Tossups and bonuses"); }
+      if (F.fmt === "trivia") { if (s.levels.length && s.levels.length < 3) bits.push(s.levels.map((l) => ["", "Easy", "Medium", "Hard"][l]).join(" and ")); bits.push(P.mode === "endless" ? "Endless" : "Ten questions"); }
+    }
+    el.innerHTML = bits.join(" · ");
+  }
+  function paintScore() {
+    const el = document.getElementById("fmt-score"); if (!el) return; const S = P.score;
+    const cell = (v, l, cls = "") => `<div><b class="num${cls ? " " + cls : ""}">${v}</b><span>${l}</span></div>`;
+    if (F.fmt === "scibowl") el.innerHTML = cell(S.pts, "Points", "fmt-pts") + cell(`${S.tu[0]}/${S.tu[1]}`, "Tossups") + (P.mode === "tossups" ? "" : cell(`${S.bo[0]}/${S.bo[1]}`, "Bonuses"));
+    else el.innerHTML = cell(S.right + "/" + S.heard, "Right", "fmt-pts") + cell(S.run, "Run") + cell(S.best, "Best");
+  }
+  function paintSetup(s) {
+    const el = document.getElementById("fmt-setup"); if (!el) return;
+    const info = kept("info"), fi = (info && info.formats && info.formats[F.fmt]) || { subjects: [], levels: [] };
+    const tog = (key, val, label, on, n) => `<button type="button" class="fmt-tog" data-fmt-set="${key}" data-v="${H(val)}" aria-pressed="${on}">${H(label)}${n != null ? `<span class="num">${fmtN(n)}</span>` : ""}</button>`;
+    const subs = (fi.subjects || []).map((x) => tog("subjects", x.name, x.name, s.subjects.includes(x.name), x.n)).join("");
+    let h = `<div class="fmt-opt"><span>${F.fmt === "scibowl" ? "Subjects" : "Categories"}</span><div class="fmt-togs">${subs || '<span class="fmt-muted">Every one</span>'}</div></div>`;
+    if (F.fmt === "scibowl") {
+      const lv = (fi.levels || []).map((x) => tog("levels", x.level, x.level === 1 ? "Middle school" : "High school", s.levels.includes(x.level), x.n)).join("");
+      h += `<div class="fmt-opt"><span>Level</span><div class="fmt-togs">${lv}</div></div>`;
+      h += `<div class="fmt-opt"><span>Reading</span><div class="fmt-togs">${[["slow", "Slow"], ["normal", "Normal"], ["fast", "Fast"], ["all", "All at once"]].map(([v, l]) => tog("speed", v, l, s.speed === v)).join("")}</div></div>`;
+    } else {
+      const lv = (fi.levels || []).map((x) => tog("levels", x.level, ["", "Easy", "Medium", "Hard"][x.level] || x.level, s.levels.includes(x.level), x.n)).join("");
+      h += `<div class="fmt-opt"><span>Difficulty</span><div class="fmt-togs">${lv}</div></div>`;
+      h += `<div class="fmt-opt"><span>Kind</span><div class="fmt-togs">${tog("styles", "mc", "Multiple choice", s.styles.includes("mc"))}${tog("styles", "tf", "True or false", s.styles.includes("tf"))}</div></div>`;
+      h += `<div class="fmt-opt"><span>Timer</span><div class="fmt-togs">${tog("timer", "1", "15 seconds", !!s.timer)}${tog("timer", "0", "Off", !s.timer)}</div></div>`;
+    }
+    el.innerHTML = h;
+  }
+  document.addEventListener("click", (e) => {
+    const t = e.target.closest && e.target.closest("[data-fmt-set]"); if (!t || !F.fmt) return;
+    const s = setupOf(F.fmt), k = t.dataset.fmtSet, raw = t.dataset.v, v = /^\d+$/.test(raw) && k !== "subjects" ? Number(raw) : raw;
+    if (k === "speed") s.speed = v; else if (k === "timer") s.timer = v === 1;
+    else { const a = new Set(s[k] || []); if (a.has(v)) a.delete(v); else a.add(v); s[k] = [...a]; }
+    saveSetup(F.fmt, s); paintSetup(s); paintWhat();
+    P.items = P.items.slice(0, P.i + 1);   // what's queued was drawn by the old setup
+  });
+  function startPrompt() {
+    const st = document.getElementById("fmt-stage"); if (!st) return;
+    P.phase = "idle";
+    st.innerHTML = `<div class="fmt-empty"><b>${H(FMT[F.fmt].name)}</b>${F.fmt === "scibowl" ? "A tossup reads, you buzz with Space and answer. Get it right and its bonus comes next." : "Pick an answer with the mouse or the keys 1 to 4."}<div class="fmt-keys" style="justify-content:center;margin-top:18px"><button type="button" class="btn btn-primary" data-fmt-start>Start<kbd>S</kbd></button></div></div>`;
+    prefetch();
+  }
+  document.addEventListener("click", (e) => { if (e.target.closest && e.target.closest("[data-fmt-start]")) { P.score = newScore(); P.round = 0; paintScore(); next(); } });
+  // a batch fetched ahead, so the next question is always there
+  function prefetch() {
+    if (P.fetching || F.fmt === "board") return P.fetching;
+    if (P.items.length - P.i > 4 && !P.ids) return null;
+    const s = setupOf(F.fmt), q = new URLSearchParams({ format: F.fmt, n: "20" });
+    if (P.ids) { if (P.items.length) return null; q.set("ids", P.ids.join(",")); }
+    else {
+      if (s.subjects.length) q.set("subjects", s.subjects.join(","));
+      if (s.levels.length) q.set("levels", s.levels.join(","));
+      if (F.fmt === "trivia" && s.styles.length) q.set("styles", s.styles.join(","));
+    }
+    const fmtNow = F.fmt;
+    P.fetching = API.get("/api/fmt/batch?" + q).then((v) => { P.fetching = null; if (v && v.error) throw Object.assign(new Error(v.error), { offline: !!v.offline }); if (F.fmt === fmtNow && v && v.items) P.items.push(...v.items); return v; }).catch((e) => { P.fetching = null; throw e; });
+    return P.fetching;
+  }
+  async function next() {
+    clearInterval(P.tick); P.tick = 0;
+    const st = document.getElementById("fmt-stage"); if (!st) return;
+    if (F.fmt === "trivia" && P.mode !== "endless" && P.round >= 10) return summary();
+    if (P.ids && P.i >= P.items.length && P.items.length) return summary();
+    if (P.i >= P.items.length) {
+      try { await prefetch(); } catch (e) { st.innerHTML = `<div class="fmt-empty">${offlineMsg(e)}<div class="fmt-keys" style="justify-content:center"><button type="button" class="btn" data-fmt-start>Try again</button></div></div>`; return; }
+      if (P.i >= P.items.length) { st.innerHTML = `<div class="fmt-empty"><b>No questions match</b>Change the setup to widen it.</div>`; return; }
+    }
+    P.q = P.items[P.i++]; P.round++;
+    prefetch();
+    P.part = "tossup"; P.early = false;
+    show(P.q);
+  }
+  // the reader: words come in at the reading speed (a Science Bowl question; trivia shows at once)
+  const SPEED = { slow: 230, normal: 150, fast: 85 };   // ms a word
+  function show(q) {
+    const st = document.getElementById("fmt-stage"); if (!st) return;
+    const mc = q.style === "mc" || q.style === "tf";
+    const choices = mc && q.choices ? `<div class="fmt-choices${q.style === "tf" ? " fmt-tf" : ""}">${q.choices.map((c, k) => `<button type="button" class="fmt-choice" data-fmt-pick-c="${k}"><kbd>${q.format === "scibowl" ? LETTERS[k] : k + 1}</kbd><span>${H(c)}</span></button>`).join("")}</div>` : "";
+    st.innerHTML = `<div class="fmt-q">${headHtml(q, q.format === "scibowl" && q.kind === "tossup" ? `<span class="fmt-sep"></span><span>${fmtN(P.score.tu[1] + 1)}</span>` : "")}
+      <div class="fmt-qtext" id="fmt-qtext"></div>${choices}
+      <div class="fmt-ans" id="fmt-ans"${mc ? " hidden" : q.format === "scibowl" && q.kind === "tossup" ? " hidden" : ""}><input id="fmt-input" type="text" autocomplete="off" spellcheck="false" placeholder="Your answer" aria-label="Your answer"><button type="button" class="btn btn-primary" data-fmt-submit>Answer</button></div>
+      <div class="fmt-time" id="fmt-time"><i></i></div>
+      <div class="fmt-res" id="fmt-res" hidden></div>
+      <div class="fmt-keys" id="fmt-keys"></div></div>`;
+    const words = String(q.question || "").split(/\s+/).filter(Boolean);
+    P.words = words; P.shown = 0;
+    const sp = setupOf("scibowl").speed;
+    const reading = q.format === "scibowl" && sp !== "all";
+    const txt = st.querySelector("#fmt-qtext");
+    const paintText = () => { txt.innerHTML = H(words.slice(0, P.shown).join(" ")) + (P.shown < words.length ? ` <span class="unread">${H(words.slice(P.shown).join(" "))}</span>` : ""); };
+    const choiceEls = [...st.querySelectorAll(".fmt-choice")];
+    if (reading) {
+      choiceEls.forEach((c) => c.classList.add("hidden-c"));
+      P.phase = "reading"; paintText(); paintKeys();
+      const per = SPEED[sp] || SPEED.normal, choiceWords = (q.choices || []).map((c) => Math.max(2, String(c).split(/\s+/).length));
+      let cIdx = 0, wait = 0;
+      P.tick = setInterval(() => {
+        if (P.phase !== "reading") return;
+        if (P.shown < words.length) { P.shown++; paintText(); return; }
+        if (cIdx < choiceEls.length) { if (wait-- > 0) return; choiceEls[cIdx].classList.remove("hidden-c"); wait = choiceWords[cIdx]; cIdx++; return; }
+        clearInterval(P.tick); P.tick = 0; endOfReading();
+      }, per);
+    } else {
+      P.shown = words.length; paintText();
+      if (q.format === "scibowl") { endOfReading(); }
+      else { P.phase = "answering"; paintKeys(); if (q.format === "trivia" && setupOf("trivia").timer) startTimer(15e3, () => answer({ timeout: true })); }
+    }
+    if (!mc && !(q.format === "scibowl" && q.kind === "tossup")) setTimeout(() => document.getElementById("fmt-input")?.focus(), 30);
+  }
+  // after the last word: a tossup gives 5 seconds to buzz, a bonus 20 to answer
+  function endOfReading() {
+    P.phase = curQ().kind === "bonus" ? "answering" : "waiting";
+    document.querySelectorAll(".fmt-choice").forEach((c) => c.classList.remove("hidden-c"));
+    paintKeys();
+    if (curQ().kind === "bonus") { startTimer(20e3, () => answer({ timeout: true })); setTimeout(() => document.getElementById("fmt-input")?.focus(), 30); }
+    else startTimer(5e3, () => { if (P.phase === "waiting") answer({ timeout: true }); });
+  }
+  const curQ = () => (P.part === "bonus" && P.q && P.q.bonus ? P.q.bonus : P.q);
+  function startTimer(ms, done) {
+    cancelAnimationFrame(P.raf);
+    const bar = document.getElementById("fmt-time"); if (!bar) return;
+    bar.classList.add("on"); bar.classList.remove("low");
+    const i = bar.querySelector("i"), t0 = performance.now();
+    P.deadline = t0 + ms;
+    const step = (t) => {
+      const left = Math.max(0, P.deadline - t);
+      i.style.transform = `scaleX(${left / ms})`;
+      bar.classList.toggle("low", left < ms * 0.3);
+      if (left <= 0) { bar.classList.remove("on"); done(); return; }
+      if (P.phase === "result" || P.phase === "idle") { bar.classList.remove("on"); return; }
+      P.raf = requestAnimationFrame(step);
+    };
+    P.raf = requestAnimationFrame(step);
+  }
+  function stopTimer() { cancelAnimationFrame(P.raf); P.raf = 0; document.getElementById("fmt-time")?.classList.remove("on"); }
+  // Space: a buzz (a Science Bowl tossup); the answer box or the choices open
+  function buzz() {
+    const q = curQ(); if (!q || q.format !== "scibowl" || q.kind !== "tossup") return;
+    if (P.phase !== "reading" && P.phase !== "waiting") return;
+    P.early = P.phase === "reading";
+    clearInterval(P.tick); P.tick = 0;
+    P.phase = "answering"; stopTimer();
+    document.querySelectorAll(".fmt-choice").forEach((c) => c.classList.remove("hidden-c"));
+    if (q.style !== "mc") { const a = document.getElementById("fmt-ans"); if (a) a.hidden = false; setTimeout(() => document.getElementById("fmt-input")?.focus(), 20); }
+    startTimer(q.style === "mc" ? 6e3 : 12e3, () => answer({ timeout: true }));
+    paintKeys();
+  }
+  function paintKeys() {
+    const el = document.getElementById("fmt-keys"); if (!el) return;
+    const q = curQ(), sb = q && q.format === "scibowl" && q.kind === "tossup";
+    let h = "";
+    if (P.phase === "reading" || P.phase === "waiting") h += sb ? `<button type="button" class="btn btn-primary" data-fmt-buzz>Buzz<kbd>Space</kbd></button>` : "";
+    if (P.phase === "result") h += `<button type="button" class="btn btn-primary" data-fmt-next>Next<kbd>N</kbd></button>`;
+    h += `<span class="fmt-grow"></span>`;
+    if (q) h += starBtn(q);
+    if (P.phase !== "result") h += `<button type="button" class="btn btn-ghost" data-fmt-skip>Skip</button>`;
+    el.innerHTML = h;
+  }
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest) return;
+    if (e.target.closest("[data-fmt-buzz]")) buzz();
+    else if (e.target.closest("[data-fmt-next]")) advance();
+    else if (e.target.closest("[data-fmt-skip]")) { stopTimer(); clearInterval(P.tick); answer({ skip: true }); }
+    else if (e.target.closest("[data-fmt-submit]")) answer({ said: document.getElementById("fmt-input")?.value || "" });
+    else if (e.target.closest("[data-fmt-right]")) iWasRight();
+    else { const c = e.target.closest("[data-fmt-pick-c]"); if (c && !c.disabled) pickChoice(Number(c.dataset.fmtPickC)); }
+  });
+  function pickChoice(k) {
+    const q = curQ(); if (!q || P.phase === "result" || P.phase === "idle") return;
+    if (q.format === "scibowl" && q.kind === "tossup" && (P.phase === "reading" || P.phase === "waiting")) { P.early = P.phase === "reading"; clearInterval(P.tick); P.tick = 0; }
+    answer({ pick: k });
+  }
+  // the verdict: judged here at once (fmtjudge.js / the choice), then the server records it and gives the XP
+  function answer({ pick = null, said = "", timeout = false, skip = false }) {
+    const q = curQ(); if (!q || P.phase === "result") return;
+    stopTimer(); clearInterval(P.tick); P.tick = 0;
+    const mc = q.style === "mc" || q.style === "tf";
+    if (timeout && !mc && !said) said = document.getElementById("fmt-input")?.value || "";   // what was typed when the time ran out
+    const none = skip || (timeout && pick == null && !said.trim());
+    let correct = false;
+    if (!none) correct = mc ? pick === q.answerIndex : !!(window.QBFmtJudge && window.QBFmtJudge.judge(said, q.answer, q.accept).correct);
+    const early = q.format === "scibowl" && q.kind === "tossup" && P.early && !none;
+    const pts = none ? 0 : q.format === "scibowl" ? (q.kind === "bonus" ? (correct ? 10 : 0) : correct ? 4 : early ? -4 : 0) : correct ? Math.max(1, Math.min(3, q.level || 1)) : 0;
+    P.phase = "result";
+    // the score
+    const S = P.score;
+    if (q.format === "scibowl") { if (q.kind === "bonus") { S.bo[1]++; if (correct) S.bo[0]++; } else { S.tu[1]++; if (correct) S.tu[0]++; if (early && !correct) S.neg++; } }
+    if (!skip) S.heard++;
+    if (correct) { S.right++; S.run++; S.best = Math.max(S.best, S.run); } else S.run = 0;
+    S.pts += pts; paintScore();
+    // what shows
+    document.querySelectorAll(".fmt-choice").forEach((c, k) => { c.disabled = true; c.classList.remove("hidden-c"); if (mc && k === q.answerIndex) c.classList.add("right"); else if (mc && k === pick) c.classList.add("wrong"); else if (mc) c.classList.add("dim"); });
+    const txt = document.getElementById("fmt-qtext"); if (txt) txt.textContent = q.question;
+    const ans = document.getElementById("fmt-ans"); if (ans) { const inp = ans.querySelector("input"); if (inp) inp.disabled = true; ans.querySelector("button")?.remove(); if (mc || none) ans.hidden = true; }
+    const res = document.getElementById("fmt-res");
+    if (res) {
+      res.hidden = false;
+      const verdict = none ? `<b class="none">${skip ? "Skipped" : "Time"}</b>` : correct ? `<b class="ok">Right</b>` : `<b class="no">${early ? "Wrong interrupt" : "Wrong"}</b>`;
+      res.innerHTML = `<div class="fmt-verdict">${verdict}${pts ? `<span class="num">${pts > 0 ? "+" : ""}${pts}</span>` : ""}<span class="fmt-xp" id="fmt-xp"></span>${!mc && !none && !correct ? `<button type="button" class="fmt-linkbtn" data-fmt-right style="margin-left:auto">I was right</button>` : ""}</div>
+        ${mc && correct ? "" : `<div class="fmt-answer"><span>Answer</span>${H(answerText(q))}</div>${alsoHtml(q)}`}${srcLine(q)}`;
+    }
+    paintKeys();
+    // (a skip isn't kept: it's neither heard nor missed)
+    if (!skip) post("answer", { id: q.id, pick: mc ? pick : null, said: mc ? "" : said, early }).then((r) => {
+      if (!r || r.error || !r.xp) return;
+      S.xp += r.xp; const x = document.getElementById("fmt-xp"); if (x && P.q && curQ().id === q.id) x.textContent = "+" + r.xp + " XP"; xpGained();
+    }).catch(() => {});
+    P.last = { q, correct, said, pts, early };
+    // Science Bowl: a right tossup brings its bonus
+    P.bonusNext = q.format === "scibowl" && q.kind === "tossup" && correct && P.mode !== "tossups" && !!(P.q && P.q.bonus);
+  }
+  function iWasRight() {
+    const L = P.last; if (!L || L.correct) return;
+    const q = L.q, S = P.score;
+    const pts = q.format === "scibowl" ? (q.kind === "bonus" ? 10 : 4) : Math.max(1, Math.min(3, q.level || 1));
+    S.pts += pts - L.pts; S.right++; S.run++; S.best = Math.max(S.best, S.run);
+    if (q.format === "scibowl") { if (q.kind === "bonus") S.bo[0]++; else { S.tu[0]++; if (L.early) S.neg = Math.max(0, S.neg - 1); } }
+    paintScore();
+    L.correct = true; L.pts = pts;
+    const v = document.querySelector("#fmt-res .fmt-verdict");
+    if (v) v.innerHTML = `<b class="ok">Right</b><span class="num">+${pts}</span><span class="fmt-xp" id="fmt-xp"></span>`;
+    post("answer", { id: q.id, said: L.said, override: true }).then((r) => { if (r && r.xp) { const x = document.getElementById("fmt-xp"); if (x) x.textContent = "+" + r.xp + " XP"; xpGained(); } }).catch(() => {});
+    P.bonusNext = q.format === "scibowl" && q.kind === "tossup" && P.mode !== "tossups" && !!(P.q && P.q.bonus);
+    paintKeys();
+  }
+  function advance() {
+    if (P.phase !== "result") return;
+    if (P.bonusNext) { P.bonusNext = false; P.part = "bonus"; P.early = false; show(P.q.bonus); return; }
+    next();
+  }
+  function summary() {
+    stopPlay();
+    const st = document.getElementById("fmt-stage"); if (!st) return; const S = P.score;
+    st.innerHTML = `<div class="fmt-sum"><h3>${P.ids ? "Done" : "Round done"}</h3><p>${S.right} of ${S.heard} right${S.best > 2 ? `, a best run of ${S.best}` : ""}.</p>
+      <div class="fmt-sumnums"><div><b>${S.right}/${S.heard}</b><span>Right</span></div><div><b>${S.pts}</b><span>Points</span></div><div><b>${S.xp}</b><span>XP</span></div></div>
+      <div class="fmt-keys" style="justify-content:center"><button type="button" class="btn btn-primary" data-fmt-again>Play again<kbd>N</kbd></button><button type="button" class="btn" data-fmt-tab="review">Review</button></div></div>`;
+    P.phase = "summary";
+  }
+  document.addEventListener("click", (e) => { if (e.target.closest && e.target.closest("[data-fmt-again]")) again(); });
+  function again() { P.score = newScore(); P.round = 0; if (P.ids) { P.i = 0; } paintScore(); next(); }
+
+  // ── the board ──
+  function renderBoard(body) {
+    body.innerHTML = `<div class="fmt-bar"><div class="fmt-what"><span id="fmt-what"><b>Board</b> · pick a square</span><button type="button" class="fmt-linkbtn" data-fmt-newboard>New board</button></div><div class="fmt-score" id="fmt-score"></div></div><div id="fmt-boardwrap"></div>`;
+    if (!P.board || P.board.done === P.board.total) newBoard(); else paintBoard();
+  }
+  function boardScore() {
+    const el = document.getElementById("fmt-score"); if (!el || !P.board) return; const B = P.board;
+    el.innerHTML = `<div><b class="num fmt-pts">${fmtN(B.score)}</b><span>Score</span></div><div><b class="num">${B.right}/${B.done}</b><span>Right</span></div><div><b class="num">${B.total - B.done}</b><span>Left</span></div>`;
+  }
+  async function newBoard() {
+    const wrap = document.getElementById("fmt-boardwrap"); if (!wrap) return;
+    const k = kept("board-next");
+    let v = k && k.categories && k.categories.length >= 3 ? k : null;
+    if (!v) { wrap.innerHTML = `<div class="fmt-card fmt-empty">${typeof skBar === "function" ? skBar("40%") : ""}</div>`; try { v = await API.get("/api/fmt/board"); if (v && v.error) throw Object.assign(new Error(v.error), { offline: !!v.offline }); } catch (e) { wrap.innerHTML = `<div class="fmt-card fmt-empty">${offlineMsg(e)}<div class="fmt-keys" style="justify-content:center"><button type="button" class="btn" data-fmt-newboard>Try again</button></div></div>`; return; } }
+    try { localStorage.removeItem(keepKey("board-next")); KEEP.delete(keepKey("board-next")); } catch (e) {}
+    if (!v || !v.categories || !v.categories.length) { wrap.innerHTML = `<div class="fmt-card fmt-empty"><b>No boards yet</b>The board's questions aren't in yet.</div>`; return; }
+    P.board = { cats: v.categories, used: {}, score: 0, right: 0, done: 0, total: v.categories.length * 5 };
+    paintBoard();
+    // the next board, fetched ahead
+    API.get("/api/fmt/board").then((n) => keep("board-next", n)).catch(() => {});
+  }
+  document.addEventListener("click", (e) => { if (e.target.closest && e.target.closest("[data-fmt-newboard]")) { if (P.board && P.board.done && P.board.done < P.board.total) confirmDialog("Start a new board? This one's score goes.", () => newBoard(), { yes: "New board" }); else newBoard(); } });
+  function paintBoard() {
+    const wrap = document.getElementById("fmt-boardwrap"); if (!wrap || !P.board) return; const B = P.board;
+    // each square knows its place twice: in the board's columns (a wide screen), and in a category's row (a phone)
+    const at = (c, r) => `--gc:${c + 1};--gr:${r + 2};--pc:${r + 1};--pr:${c * 2 + 2}`;
+    let h = `<div class="fmt-board" style="--cols:${B.cats.length}">` + B.cats.map((c, i) => `<div class="fmt-bcat" style="--gc:${i + 1};--gr:1;--pr:${i * 2 + 1}">${H(c.name)}</div>`).join("");
+    for (let r = 0; r < 5; r++) for (let c = 0; c < B.cats.length; c++) {
+      const cl = B.cats[c].clues[r], u = B.used[c + ":" + r];
+      h += `<button type="button" class="fmt-bcell${u ? (u.correct ? " got" : " miss") : ""}" style="${at(c, r)}" data-fmt-cell="${c}:${r}"${u ? " disabled" : ""} aria-label="${H(B.cats[c].name)} for ${cl.value}">${u ? (u.correct ? "+" : "−") + fmtN(cl.value) : fmtN(cl.value)}</button>`;
+    }
+    h += "</div>";
+    if (B.done === B.total) h += `<div class="fmt-card fmt-sum" style="margin-top:14px"><h3>Board done</h3><p>${B.right} of ${B.total} right.</p><div class="fmt-sumnums"><div><b>${fmtN(B.score)}</b><span>Score</span></div><div><b>${B.right}</b><span>Right</span></div></div><div class="fmt-keys" style="justify-content:center"><button type="button" class="btn btn-primary" data-fmt-newboard>New board</button></div></div>`;
+    wrap.innerHTML = h; boardScore();
+  }
+  document.addEventListener("click", (e) => {
+    const c = e.target.closest && e.target.closest("[data-fmt-cell]"); if (!c || c.disabled || !P.board) return;
+    const [ci, ri] = c.dataset.fmtCell.split(":").map(Number);
+    openClue(ci, ri);
+  });
+  function openClue(ci, ri) {
+    const B = P.board, cl = B.cats[ci].clues[ri];
+    P.cell = { ci, ri, cl }; P.phase = "answering";
+    const ov = document.createElement("div"); ov.className = "fmt-clue"; ov.setAttribute("role", "dialog"); ov.setAttribute("aria-label", B.cats[ci].name + " for " + cl.value);
+    ov.innerHTML = `<div class="fmt-card"><div class="fmt-q"><div class="fmt-qhead"><b>${H(B.cats[ci].name)}</b><span class="fmt-sep"></span><span class="num">${fmtN(cl.value)}</span></div>
+      <div class="fmt-qtext big">${H(cl.question)}</div>
+      <div class="fmt-ans" id="fmt-bans"><input id="fmt-binput" type="text" autocomplete="off" spellcheck="false" placeholder="Your answer" aria-label="Your answer"><button type="button" class="btn btn-primary" data-fmt-bsubmit>Answer</button></div>
+      <div class="fmt-res" id="fmt-bres" hidden></div>
+      <div class="fmt-keys" id="fmt-bkeys"><button type="button" class="btn btn-ghost" data-fmt-bpass>Pass</button><span class="fmt-grow"></span>${starBtn(cl)}</div></div></div>`;
+    document.body.appendChild(ov);
+    requestAnimationFrame(() => ov.classList.add("open"));
+    setTimeout(() => ov.querySelector("#fmt-binput")?.focus(), 40);
+  }
+  function closeClue() { const ov = document.querySelector(".fmt-clue"); if (!ov) return; ov.classList.remove("open"); setTimeout(() => ov.remove(), 170); P.phase = "idle"; paintBoard(); }
+  function boardAnswer(pass) {
+    const C = P.cell; if (!C || P.phase !== "answering") return; const B = P.board, cl = C.cl;
+    const said = pass ? "" : document.getElementById("fmt-binput")?.value || "";
+    if (!pass && !said.trim()) return;
+    const correct = !pass && !!(window.QBFmtJudge && window.QBFmtJudge.judge(said, cl.answer, cl.accept).correct);
+    const pts = pass ? 0 : correct ? cl.value : -cl.value;
+    B.used[C.ci + ":" + C.ri] = { correct, pts }; B.done++; if (correct) B.right++; B.score += pts;
+    P.phase = "result"; P.last = { q: cl, correct, said, pts, board: C };
+    const inp = document.getElementById("fmt-binput"); if (inp) inp.disabled = true; document.querySelector("[data-fmt-bsubmit]")?.remove();
+    const res = document.getElementById("fmt-bres");
+    if (res) { res.hidden = false; res.innerHTML = `<div class="fmt-verdict">${pass ? '<b class="none">Passed</b>' : correct ? '<b class="ok">Right</b>' : '<b class="no">Wrong</b>'}${pts ? `<span class="num">${pts > 0 ? "+" : "−"}${fmtN(Math.abs(pts))}</span>` : ""}<span class="fmt-xp" id="fmt-xp"></span>${!pass && !correct ? `<button type="button" class="fmt-linkbtn" data-fmt-bright style="margin-left:auto">I was right</button>` : ""}</div><div class="fmt-answer"><span>Answer</span>${H(cl.answer)}</div>${alsoHtml(cl)}${srcLine(cl)}`; }
+    const keys = document.getElementById("fmt-bkeys"); if (keys) keys.innerHTML = `<button type="button" class="btn btn-primary" data-fmt-bback>Back to the board<kbd>Enter</kbd></button><span class="fmt-grow"></span>${starBtn(cl)}`;
+    boardScore();
+    post("answer", { id: cl.id, said, value: cl.value }).then((r) => { if (r && r.xp) { const x = document.getElementById("fmt-xp"); if (x) x.textContent = "+" + r.xp + " XP"; xpGained(); } }).catch(() => {});
+  }
+  function boardRight() {
+    const L = P.last; if (!L || L.correct || !L.board) return; const B = P.board, cl = L.q;
+    B.score += cl.value - L.pts; B.right++; L.correct = true; L.pts = cl.value;
+    B.used[L.board.ci + ":" + L.board.ri] = { correct: true, pts: cl.value };
+    const v = document.querySelector("#fmt-bres .fmt-verdict"); if (v) v.innerHTML = `<b class="ok">Right</b><span class="num">+${fmtN(cl.value)}</span><span class="fmt-xp" id="fmt-xp"></span>`;
+    boardScore();
+    post("answer", { id: cl.id, said: L.said, value: cl.value, override: true }).then((r) => { if (r && r.xp) { const x = document.getElementById("fmt-xp"); if (x) x.textContent = "+" + r.xp + " XP"; xpGained(); } }).catch(() => {});
+  }
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest) return;
+    if (e.target.closest("[data-fmt-bsubmit]")) boardAnswer(false);
+    else if (e.target.closest("[data-fmt-bpass]")) boardAnswer(true);
+    else if (e.target.closest("[data-fmt-bright]")) boardRight();
+    else if (e.target.closest("[data-fmt-bback]")) closeClue();
+    else if (e.target.classList && e.target.classList.contains("fmt-clue") && P.phase === "result") closeClue();
+  });
+
+  // ── the keys ──
+  document.addEventListener("keydown", (e) => {
+    if (!document.querySelector("#formats-screen.active") || e.metaKey || e.ctrlKey || e.altKey) return;
+    if (document.querySelector(".confirm-overlay, .modal-overlay:not(.hidden)")) return;
+    const typing = e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA" || e.target.isContentEditable);
+    const k = e.key;
+    // the board's clue window
+    if (document.querySelector(".fmt-clue")) {
+      if (k === "Enter" && typing && P.phase === "answering") { e.preventDefault(); boardAnswer(false); }
+      else if (k === "Enter" && P.phase === "result") { e.preventDefault(); closeClue(); }
+      else if (k === "Escape" && P.phase === "result") { e.preventDefault(); closeClue(); }
+      return;
+    }
+    if (F.view !== "play") return;
+    if (typing) { if (k === "Enter" && e.target.id === "fmt-input" && P.phase !== "result") { e.preventDefault(); answer({ said: e.target.value || "" }); } return; }
+    if (k === " " || k === "Spacebar") { if (P.phase === "reading" || P.phase === "waiting") { e.preventDefault(); buzz(); } else if (P.phase === "result") { e.preventDefault(); advance(); } return; }
+    if ((k === "n" || k === "N" || k === "Enter") && P.phase === "result") { e.preventDefault(); advance(); return; }
+    if ((k === "n" || k === "N" || k === "Enter") && P.phase === "summary") { e.preventDefault(); again(); return; }
+    if ((k === "s" || k === "S") && P.phase === "idle" && document.querySelector("[data-fmt-start]")) { e.preventDefault(); P.score = newScore(); P.round = 0; paintScore(); next(); return; }
+    const q = curQ(); if (!q || !(q.style === "mc" || q.style === "tf") || P.phase === "result" || P.phase === "idle") return;
+    let idx = -1;
+    if (q.format === "scibowl") idx = LETTERS.indexOf(k.toUpperCase());
+    if (idx < 0 && /^[1-4]$/.test(k)) idx = Number(k) - 1;
+    if (idx >= 0 && q.choices && idx < q.choices.length) { e.preventDefault(); pickChoice(idx); }
+  });
+
+  // ═══ lists: a question as a card ═══
+  function itemHtml(q, extra = "") {
+    const mc = (q.style === "mc" || q.style === "tf") && q.choices;
+    const choices = mc ? `<ol>${q.choices.map((c, k) => `<li class="${k === q.answerIndex ? "right" : ""}"><b>${q.format === "scibowl" ? LETTERS[k] : k + 1}</b>${H(c)}</li>`).join("")}</ol>` : "";
+    return `<article class="fmt-card fmt-item">${headHtml(q, `<span class="fmt-iacts">${extra}${starBtn(q)}</span>`)}<div class="fmt-itext">${H(q.question)}</div>${choices}${mc ? "" : `<div class="fmt-answer"><span>Answer</span>${H(q.answer)}</div>`}${q.bonus ? `<div class="fmt-answer"><span>Bonus</span>${H(q.bonus.question)}</div><div class="fmt-answer"><span>Answer</span>${H(answerText(q.bonus))}</div>` : ""}${srcLine(q)}</article>`;
+  }
+  // ── search ──
+  const SR = { q: "", subjects: [], offset: 0, items: [], total: 0 };
+  function renderSearch(body) {
+    const info = kept("info"), fi = (info && info.formats && info.formats[F.fmt]) || { subjects: [] };
+    const subs = (fi.subjects || []).slice(0, 40);
+    body.innerHTML = `<div class="fmt-search"><div class="cfield"><span aria-hidden="true">${ic("search", 16)}</span><input class="cinput" id="fmt-sq" type="search" placeholder="Search ${H(FMT[F.fmt].name)} questions" value="${H(SR.q)}" autocomplete="off"></div></div>
+      ${subs.length && F.fmt !== "board" ? `<div class="fmt-togs" style="margin-bottom:12px">${subs.map((s) => `<button type="button" class="fmt-tog" data-fmt-sub="${H(s.name)}" aria-pressed="${SR.subjects.includes(s.name)}">${H(s.name)}</button>`).join("")}</div>` : ""}
+      <p class="fmt-total" id="fmt-stotal"></p><div class="fmt-list" id="fmt-slist"></div><div class="fmt-more" id="fmt-smore"></div>`;
+    const inp = body.querySelector("#fmt-sq");
+    let t = 0; inp.addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => { SR.q = inp.value; SR.offset = 0; runSearch(); }, 220); });
+    body.addEventListener("click", (e) => { const s = e.target.closest("[data-fmt-sub]"); if (!s) return; const n = s.dataset.fmtSub; SR.subjects = SR.subjects.includes(n) ? SR.subjects.filter((x) => x !== n) : [...SR.subjects, n]; s.setAttribute("aria-pressed", SR.subjects.includes(n)); SR.offset = 0; runSearch(); });
+    runSearch();
+  }
+  function searchKey() { return "search?" + new URLSearchParams({ format: F.fmt, q: SR.q, subjects: SR.subjects.join(","), offset: String(SR.offset) }); }
+  function paintSearch(v, more) {
+    const list = document.getElementById("fmt-slist"); if (!list || !v) return;
+    if (!more) list.innerHTML = "";
+    list.insertAdjacentHTML("beforeend", (v.items || []).map((q) => itemHtml(q)).join(""));
+    const tot = document.getElementById("fmt-stotal"); if (tot) tot.textContent = v.total ? fmtN(v.total) + " question" + (v.total === 1 ? "" : "s") : "";
+    if (!v.total && !more) list.innerHTML = `<div class="fmt-card fmt-empty"><b>Nothing found</b>Try fewer words or another subject.</div>`;
+    const m = document.getElementById("fmt-smore"); if (m) m.innerHTML = (v.offset || 0) + (v.items || []).length < v.total ? `<button type="button" class="btn" data-fmt-smore>Show more</button>` : "";
+  }
+  function runSearch(more) {
+    const key = searchKey(), k = kept(key);
+    if (k && !more) paintSearch(k);
+    get(key).then((v) => { if (searchKey() === key) paintSearch(v, more); }).catch(() => {});
+  }
+  document.addEventListener("click", (e) => { if (e.target.closest && e.target.closest("[data-fmt-smore]")) { SR.offset += 25; runSearch(true); } });
+  // ── review and starred ──
+  function renderReview(body) { listView(body, "review?format=" + F.fmt, "Nothing to review", "Questions you miss come here until you get them right or dismiss them.", true); }
+  function renderStarred(body) { listView(body, "starred?format=" + F.fmt, "No starred questions", "Star a question with the star beside it to keep it here.", false); }
+  function listView(body, path, emptyT, emptyD, dismiss) {
+    const paint = (v) => {
+      const items = (v && v.items) || [];
+      body.innerHTML = items.length
+        ? `<div class="fmt-bar"><div class="fmt-what"><b>${fmtN(items.length)}</b> question${items.length === 1 ? "" : "s"}</div>${F.fmt === "board" ? "" : `<button type="button" class="btn btn-primary" data-fmt-playlist>Play these</button>`}</div><div class="fmt-list">${items.map((q) => itemHtml(q, dismiss ? `<button type="button" class="btn btn-sm btn-ghost" data-fmt-dismiss="${q.id}">Dismiss</button>` : "")).join("")}</div>`
+        : `<div class="fmt-card fmt-empty"><b>${emptyT}</b>${emptyD}</div>`;
+      body._ids = items.map((q) => q.id);
+    };
+    const k = kept(path); if (k) paint(k); else body.innerHTML = `<div class="fmt-card fmt-empty">${typeof skBar === "function" ? skBar("30%") : ""}</div>`;
+    get(path).then((v) => { if (body.isConnected) paint(v); if (path.startsWith("review") && active()) paintHome(); }).catch(() => {});
+    body.onclick = (e) => {
+      const d = e.target.closest("[data-fmt-dismiss]");
+      if (d) { const id = Number(d.dataset.fmtDismiss); d.closest(".fmt-item")?.remove(); post("dismiss", { id }).then(() => get(path)).catch(() => {}); return; }
+      if (e.target.closest("[data-fmt-playlist]") && body._ids && body._ids.length) { F.view = "play"; F.opts = { ids: body._ids.slice(0, 200), mode: "tossups" }; P.items = []; P.i = 0; render(); P.score = newScore(); P.round = 0; paintScore(); next(); }
+    };
+  }
+  // ── stats ──
+  function renderStats(body) {
+    const path = "stats?format=" + F.fmt;
+    const paint = (v) => {
+      if (!v || !v.total) return;
+      const T = v.total;
+      if (!T.answered) { body.innerHTML = `<div class="fmt-card fmt-empty"><b>No answers yet</b>Play a few ${H(FMT[F.fmt].name)} questions and your numbers show here.</div>`; return; }
+      const tile = (val, l) => `<div><b>${val}</b><span>${l}</span></div>`;
+      let h = `<div class="fmt-card fmt-tiles">${tile(fmtN(T.answered), "Answered")}${tile(fmtN(T.right), "Right")}${tile(pct(T.right, T.answered), "Accuracy")}${tile(fmtN(T.points), "Points")}${tile(fmtN(T.bestRun), "Best run")}${tile(fmtN(T.xp), "XP")}</div>`;
+      if (F.fmt === "scibowl" && v.byKind && v.byKind.length) h += `<section class="fmt-card fmt-sec"><h3>Tossups and Bonuses</h3><table class="fmt-table"><thead><tr><th>Kind</th><th>Heard</th><th>Right</th><th>Accuracy</th><th>Wrong interrupts</th></tr></thead><tbody>${v.byKind.map((r) => `<tr><td>${r.kind === "bonus" ? "Bonuses" : "Tossups"}</td><td>${fmtN(r.n)}</td><td>${fmtN(r.c)}</td><td>${pct(r.c, r.n)}</td><td>${r.kind === "bonus" ? "–" : fmtN(r.neg)}</td></tr>`).join("")}</tbody></table></section>`;
+      if (v.bySubject && v.bySubject.length) h += `<section class="fmt-card fmt-sec"><h3>${F.fmt === "scibowl" ? "By Subject" : "By Category"}</h3><table class="fmt-table"><thead><tr><th>${F.fmt === "scibowl" ? "Subject" : "Category"}</th><th>Heard</th><th>Right</th><th style="width:40%">Accuracy</th></tr></thead><tbody>${v.bySubject.map((r) => `<tr><td>${H(r.subject || "Other")}</td><td>${fmtN(r.n)}</td><td>${fmtN(r.c)}</td><td><span class="fmt-acc"><i style="--w:${r.n ? Math.round((100 * r.c) / r.n) : 0}%"></i>${pct(r.c, r.n)}</span></td></tr>`).join("")}</tbody></table></section>`;
+      const days = (v.byDay || []).slice(-21);
+      if (days.length >= 2) {
+        const max = Math.max(...days.map((d) => d.n), 1);
+        h += `<section class="fmt-card fmt-sec"><h3>By Day</h3><div class="fmt-days">${days.map((d) => `<div title="${H(d.day)}: ${d.c} of ${d.n} right"><i style="height:${((d.n - d.c) / max) * 100}%"></i><i class="c" style="height:${(d.c / max) * 100}%"></i></div>`).join("")}</div><div class="fmt-dayl"><span>${H(days[0].day)}</span><span>${H(days[days.length - 1].day)}</span></div></section>`;
+      }
+      body.innerHTML = h;
+    };
+    const k = kept(path); if (k) paint(k); else body.innerHTML = `<div class="fmt-card fmt-empty">${typeof skBar === "function" ? skBar("30%") : ""}</div>`;
+    get(path).then((v) => { if (body.isConnected) paint(v); }).catch(() => {});
+  }
+
+  // ═══ start ═══
+  function boot() {
+    mountSwitcher();
+    try { typeof fitTopbar === "function" && requestAnimationFrame(fitTopbar); } catch (e) {}
+    if (!pvOn()) { delete document.documentElement.dataset.fmt; return; }
+    if (current !== "quizbowl") document.documentElement.dataset.fmt = current;
+    paintHome();
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot); else boot();
+  // the tester flag arrives with the account (app.js syncPreview): the switcher shows, and the format's home
+  window.addEventListener("qb-preview", (e) => {
+    if (e.detail) { boot(); loadInfo(); loadStars(); if (active()) get("review?format=" + active()).then(() => paintHome()).catch(() => {}); }
+    else { delete document.documentElement.dataset.fmt; paintHome(); if (document.querySelector("#formats-screen.active")) goHome(); }
+  });
+  // after the first screen: what each format has, the stars, and the review counts, so every page opens at once
+  try { (typeof afterFirstScreen === "function" ? afterFirstScreen : (f) => setTimeout(f, 3000))(() => setTimeout(() => { if (!allowed()) return; loadInfo(); loadStars(); for (const f of ["scibowl", "trivia", "board"]) get("review?format=" + f).catch(() => {}); if (active()) setTimeout(paintHome, 600); }, 600)); } catch (e) {}
+
+  window.QBFormats = { open, route, intercept, webPath, render, active: () => active(), stop: stopPlay, paintHome };
+})();
+
+
 ;/* ── tutorial.js (bundled by build-update) ── */
 // (15.169) "New to quizbowl?": a welcome the first time someone opens the website in a browser, and the top bar's
 // lightbulb any time after. Three parts: a tour of the site (a spotlight on each part of the home and the top bar,
@@ -16016,7 +16869,11 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
   // already here keeps it on the lightbulb only. Decided on the first load that runs this ("due" or "1").
   const SINCE = 1795608000000;   // 2026-11-25
   try { if (localStorage.getItem(KEY) == null) localStorage.setItem(KEY, window.QB_FRESH === true ? "due" : "1"); } catch (e) {}
-  const on =() => { try { return typeof canUseGames === "function" && canUseGames(); } catch (e) { return false; } };
+  // (2026-12-01, the user: "i want those shown but with the make an account if you want to participate") signed-out
+  // visitors too, once the games are open (app.js canSeeGames)
+  const on =() => { try { return typeof canSeeGames === "function" ? canSeeGames() : typeof canUseGames === "function" && canUseGames(); } catch (e) { return false; } };
+  const tester = () => { try { return !!(Account.user && (Account.user.tester || Account.user.admin)); } catch (e) { return false; } };
+  const signedOut = () => { try { return !Account.user; } catch (e) { return true; } };
   const H = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const icon = (n, s) => { try { return ic(n, s); } catch (e) { return ""; } };
   const BULB = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18h6M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.2 1 2V17h6v-.3c0-.8.4-1.5 1-2A7 7 0 0 0 12 2z"/></svg>';
@@ -16182,7 +17039,7 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
   const seenNews = () => { try { return new Set(JSON.parse(localStorage.getItem(SEEN_KEY) || "[]")); } catch (e) { return new Set(); } };
   const markSeen = (ids) => { try { const s = seenNews(); ids.forEach((i) => s.add(i)); localStorage.setItem(SEEN_KEY, JSON.stringify([...s].slice(-50))); } catch (e) {} };
   const liveNews = () => NEWS.filter((n) => Date.now() >= n.from);
-  const shownNews = () => NEWS.filter((n) => Date.now() >= n.from || on());   // (testers: the ones still to come, as previews)
+  const shownNews = () => NEWS.filter((n) => Date.now() >= n.from || tester());   // (testers: the ones still to come, as previews)
   const unseenNews = () => { const s = seenNews(); return liveNews().filter((n) => !s.has(n.id)); };
   const NEWS_ART = {
     xmas: `<svg viewBox="0 0 900 150" aria-hidden="true"><defs><linearGradient id="tnw-sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#132f4f"/><stop offset="1" stop-color="#2c6a92"/></linearGradient></defs>
@@ -16215,11 +17072,22 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
           <button type="button" class="btn btn-sm" data-tut-games="evr">Open${icon("right", 13)}</button></div>
       </article>`;
   }
+  // signed out: the same box, asking them to make an account to be recruited
+  function joinHtml() {
+    const art = window.QBPlay && QBPlay.recruitArt ? QBPlay.recruitArt("elves") + QBPlay.recruitArt("reindeer") : "";
+    return `<article class="tnw tnw-recruit tnw-join">
+        <div class="tnw-rart">${art}</div>
+        <div class="tnw-rtext"><h4>Join the Elves or the Reindeer</h4>
+          <p>Elves vs Reindeer is a tug of war that runs until Christmas. Make an account and you'll be recruited by one side at random.</p>
+          <p>Presents you ship, letters you answer and days of Santa's Quest you clear all pull the rope.</p>
+          <span class="tnw-jbtns"><button type="button" class="btn btn-primary btn-sm" data-tut-join>Create account</button><button type="button" class="btn btn-sm" data-tut-games="evr">See the rope${icon("right", 13)}</button></span></div>
+      </article>`;
+  }
   // the box filled in once the side comes back (kept for the games page too). A kept one is checked too and drawn
   // again if the side or squad changed (the sides were drawn again on 2026-11-29)
   const recruitWho = (v) => v.side + "|" + ((v.squad && v.squad.name) || "");
   function fillRecruit() {
-    const box = document.querySelector(".tut-ovl .tnw-recruit"); if (!box || typeof API === "undefined") return;
+    const box = document.querySelector(".tut-ovl .tnw-recruit:not(.tnw-join)"); if (!box || typeof API === "undefined") return;
     const was = box.classList.contains("wait") ? "" : box.dataset.who || "";
     API.get("/api/play/evr").then((v) => {
       if (!v || v.error || !v.side) { if (!was) box.remove(); return; }
@@ -16239,7 +17107,7 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
         ${n.art && NEWS_ART[n.art] ? `<div class="tnw-art">${NEWS_ART[n.art].replace("%SLEIGH%", sleighArt())}</div>` : ""}
         <div class="tnw-head"><span class="tnw-date">${H(n.date)}</span>${soon ? `<span class="tnw-pre">Preview for testers</span>` : ""}<h4>${H(n.title)}</h4></div>
         <div class="tnw-items">${n.items.map(([ic0, t, line, seg]) => `<div class="tnw-item"><span class="tnw-ic">${icon(ic0, 18)}</span><div><b>${H(t)}</b><p>${H(line)}</p></div>${seg ? `<button type="button" class="btn btn-sm" data-tut-games="${H(seg.join("/"))}">Open${icon("right", 13)}</button>` : ""}</div>`).join("")}</div>
-      </article>${n.id === "xmas-2026" ? recruitHtml(keptEvr()) : ""}`;
+      </article>${n.id === "xmas-2026" ? (signedOut() ? joinHtml() : recruitHtml(keptEvr())) : ""}`;
     }).join("")}`;
   }
   // the lightbulb and the tab show a dot while something new hasn't been seen
@@ -16268,6 +17136,7 @@ return { ready, judgeOpts, readPos, bonusPartPos, evaluateTossup, scoreTossupRes
       const p = e.target.closest("[data-tut-pane]"); if (p) { show(p.dataset.tutPane); return; }
       if (e.target.closest("[data-tut-tour]")) { thenNews = false; close(true); setTimeout(tour, 260); return; }
       const g = e.target.closest("[data-tut-go]"); if (g) { close(true); try { goTo(g.dataset.tutGo); } catch (err) {} return; }
+      if (e.target.closest("[data-tut-join]")) { close(true); try { openAccount("signup", { reason: "Make an account to join the Elves or the Reindeer." }); } catch (err) {} return; }
       const gm = e.target.closest("[data-tut-games]"); if (gm) { close(true); try { if (typeof openGames === "function") openGames(gm.dataset.tutGames.split("/")); else goTo("games"); } catch (err) {} }
     });
     show(pane || "welcome");

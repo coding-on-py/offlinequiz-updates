@@ -10,7 +10,7 @@ const LOCAL_ZONE = (() => { try { return Intl.DateTimeFormat().resolvedOptions()
 import * as updater from "./updater.js";
 import { randomBytes, createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { readFileSync, writeFileSync, mkdirSync, readdirSync, unlinkSync, renameSync, statSync, existsSync } from "node:fs";
+import { readFileSync, writeFileSync, mkdirSync, readdirSync, unlinkSync, renameSync, statSync, existsSync, rmSync } from "node:fs";
 import vm from "node:vm";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -20,6 +20,8 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 // the account (POST /api/sync, see userData.js). QB_CLOUD_URL points tests at a
 // local website server.
 const CLOUD_URL = String(process.env.QB_CLOUD_URL || "https://www.onlinequiz.net").replace(/\/+$/, "");
+// (15.171) the question cache and the app window's changes: testers' apps only, for now (false: everyone's)
+const PREVIEW_ONLY = true;
 const CLOUD_OFFLINE = "Couldn't reach onlinequiz.net. Check your internet connection.";
 
 const DEFAULT_DB_PATH = join(__dirname, "..", "..", "data", "questions.db");
@@ -340,10 +342,47 @@ export class App {
     this.userData = null;
   }
 
+  // (15.171) the question file, with its own cache folder in the app's data (its random-draw lists, browse orders and
+  // per-question bytes, database.js _kept), so a launch reads them instead of scanning 2 GB again; the website's
+  // query workers have theirs (server.js qDiskDir). One folder a database build: an older build's goes.
+  _openQuestions() {
+    const db = new QuestionDatabase(this.dbPath);
+    if (!this.freqCacheDir || !this.previewOn()) return db;
+    try {
+      const st = statSync(this.dbPath), root = join(this.freqCacheDir, "qcache"), dir = join(root, `db-${st.size}-${Math.round(st.mtimeMs)}-c3`);
+      mkdirSync(dir, { recursive: true });
+      for (const d of readdirSync(root)) if (d !== `db-${st.size}-${Math.round(st.mtimeMs)}-c3`) { try { rmSync(join(root, d), { recursive: true, force: true }); } catch {} }
+      db.cacheDir = dir;
+      // a build seen for the first time: its lists are made a piece at a time while the app sits idle (each piece a
+      // fraction of a second, with a pause between), so the first Tossups, search sort or category draw doesn't wait
+      if (!existsSync(join(dir, "warm-done"))) this._warmQuestions(db, dir);
+    } catch {}
+    return db;
+  }
+  _warmQuestions(db, dir) {
+    clearTimeout(this._warmT);
+    let i = 0;
+    const step = () => {
+      if (this.questionDb !== db) return;   // swapped for another file meanwhile
+      let more = false;
+      try { more = db.warmRandom(i++); } catch { more = true; }
+      if (more) this._warmT = setTimeout(step, 250);
+      else { try { writeFileSync(join(dir, "warm-done"), String(Date.now())); } catch {} }
+    };
+    this._warmT = setTimeout(step, 12000);
+    if (this._warmT.unref) this._warmT.unref();
+  }
+
   init() {
-    this.questionDb = new QuestionDatabase(this.dbPath);
-    this.userData = new UserData(this.userDbPath);
+    this.userData = new UserData(this.userDbPath);   // (first: whether this is a tester's app decides the question cache)
+    this.questionDb = this._openQuestions();
     return this;
+  }
+  // (15.171) a tester's app: the account signed in here has the website's "preview" feature (kept from its last sign-in).
+  // Today's app changes are theirs only until they open to everyone (PREVIEW_ONLY).
+  previewOn() {
+    if (!PREVIEW_ONLY) return true;
+    try { const c = this.userData && this._cloud(); return !!(c && c.user && Array.isArray(c.user.features) && c.user.features.includes("preview")); } catch { return false; }
   }
 
   close() {
@@ -1869,7 +1908,7 @@ export class App {
       r = updater.commitUpdate(this.dbInstallPath);
       if (r) this.dbPath = this.dbInstallPath;
     } finally {
-      this.questionDb = new QuestionDatabase(this.dbPath);
+      this.questionDb = this._openQuestions();
     }
     this._dbUpd = { state: "idle" };
     return r ? { ok: true, result: r } : { ok: false, error: "the downloaded database could not be installed" };
@@ -2010,6 +2049,12 @@ export class App {
       if (!c) return { error: "Sign in first.", authRequired: true };
       return this._cloudFetch(method, path + (method === "GET" && body.qs ? "?" + body.qs : ""), method === "GET" ? null : body, c.token);
     }
+    // (15.171) the quiz formats beyond quizbowl (testers): played on the account, so the website and the app keep one
+    // set of stats and one XP
+    if (/^(GET|POST) \/api\/fmt\/[a-z]+$/.test(key)) {
+      if (!c) return { error: "Sign in first.", authRequired: true };
+      return this._cloudFetch(method, path + (method === "GET" && body.qs ? "?" + body.qs : ""), method === "GET" ? null : body, c.token);
+    }
     if (key === "POST /api/account/profile" || key === "GET /api/friends" || /^POST \/api\/friends\/(request|respond|remove)$/.test(key)
       || key === "GET /api/leaderboards/board" || /^POST \/api\/leaderboards\/(create|invite|respond|leave|remove|rename|delete)$/.test(key)) {
       if (!c) return { error: "Sign in first.", authRequired: true };
@@ -2124,7 +2169,7 @@ export class App {
     } finally {
       db.close();
       if (this.questionDb) this.questionDb.close();
-      this.questionDb = new QuestionDatabase(this.dbPath);
+      this.questionDb = this._openQuestions();
     }
   }
 }

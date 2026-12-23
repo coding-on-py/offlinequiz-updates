@@ -1,5 +1,5 @@
 {
-  "version": "15.163",
+  "version": "15.171",
   "renderer": [
     "index.html",
     "style.css",
@@ -175,13 +175,13 @@
     }
   ],
   "main": true,
-  "notes": "bug fixes",
+  "notes": "speed improvements and bug fixes",
   "files": {
-    "renderer/index.html": "2125b045bae3685b4727f7af77c0fbd8e647645bafe7868da8cd3f16cec45deb",
-    "renderer/style.css": "1f3e7c58cf8c5dec1a2728414662febca753e80acb9163eb084a80a7a98bc7cc",
+    "renderer/index.html": "b22c8dd7f1d279b98029c04c142889405ada8bea53d5faa1d74951fd87151e74",
+    "renderer/style.css": "f933b2cccd9b8711487763d4fba916fe22156deb0eb6ed378ddadfa210dfc34d",
     "renderer/art_data.js": "0b77863b9c7a046a3ef013db326d9dd6284d19e3f19666da9fea3a291abc2adc",
-    "renderer/extensions.js": "af594b39519d26fd37699f53ad904c949b78c7a789738ca48dbed6745c7fd740",
-    "renderer/app.js": "08cf536c791017da87be86f853146c0e45e996cc6fa19e45f0d6a314fd82cdf7",
+    "renderer/extensions.js": "10f06f293bfb3cd42d557abbacd695d2dd9c460eeba399c92fb2feaa44e9f72a",
+    "renderer/app.js": "449b1c524059101b7bf7588402150a3b51fbedef85a66b6786325d84c0143d34",
     "plugins/achievement-glyphs.zip": "795f10c10e42936c091ab7c43928cd397080346d54bf57cf58dae6b902b01f28",
     "plugins/answer-clusters.zip": "16cc8b23892c8237f66f05eda66780effd3b4442c76eb51625217e7fb38c0c84",
     "plugins/answer-notes.zip": "57194a5555a806ca53d56198beee48964b10fd11005a65ae78b47d42ee386241",
@@ -216,5 +216,5 @@
     "plugins/voice-answers.zip": "f5a85f55a2c0cb97c8fb63874bd62a9f1dc59a8cb376381d632acb3d9c26ac3d",
     "plugins/weekly-plan.zip": "51b4c277398c02e611938737545a6c69f43de4825a2577dd8ce5b8ae30b69ef9"
   },
-  "signature": "bv5OFXZyTKVPCJWXyO2vxBBieHC5fe8KkcIwnvmN10TEvbnMgJkl0tmPdgVSs0Jr0GSXZ/XabZFuohajwVmOBQ=="
+  "signature": "99QfuUu9L5uPS1KWBFkBk9qrcMlDNL7BalKVyMLvjzp6d0bMjzBYjq5bcai75XTNmLq3xLcNezZ4nNsB2P6cBw=="
 }

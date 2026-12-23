@@ -83,6 +83,8 @@ export async function start(env) {
       show: false,
       title: "OfflineQuiz",
       backgroundColor: "#0d1117",
+      // (15.171) Windows and Linux: no Edit / Window bar over the app (Alt shows it; its shortcuts work either way)
+      autoHideMenuBar: process.platform !== "darwin" && !!(qbApp && qbApp.previewOn && qbApp.previewOn()),
       webPreferences: {
         preload: (!isDev && safeOverlayPreload()) || join(__dirname, "src", "main", "preload.js"),
         contextIsolation: true,
