@@ -1,46 +1,46 @@
 {
   "format": 1,
-  "version": "1796997778411",
-  "name": "Question database 2026-12-11",
+  "version": "1798175316942",
+  "name": "Question database 2026-12-25",
   "schema": 2,
   "mode": "final",
   "tree": "v3.7",
   "tossups": 187083,
   "bonuses": 159309,
-  "size": 2147307520,
-  "sha256": "e54c4d851eadc7d274c24431ae6c761bb28241459aae74947930d868e3f5cc20",
+  "size": 2148048896,
+  "sha256": "46bd7c5aec55c83fabd490d63bb4e7b0435c0df8284a29d5939e08fd8e0f38e0",
   "compression": "br",
   "parts": [
     {
       "name": "questions.db.br.000",
-      "url": "https://github.com/coding-on-py/offlinequiz-updates/releases/download/db-1796997778411/questions.db.br.000",
+      "url": "https://github.com/coding-on-py/offlinequiz-updates/releases/download/db-1798175316942/questions.db.br.000",
       "size": 99614720,
-      "sha256": "ff96adbc33fed49723bc14451c7bd16fcd938653d67cc194a0486806b0b241ac"
+      "sha256": "6a401a8cda30902294a11a73550201e7f3b130a3b6e986ba0e004a78dd070501"
     },
     {
       "name": "questions.db.br.001",
-      "url": "https://github.com/coding-on-py/offlinequiz-updates/releases/download/db-1796997778411/questions.db.br.001",
+      "url": "https://github.com/coding-on-py/offlinequiz-updates/releases/download/db-1798175316942/questions.db.br.001",
       "size": 99614720,
-      "sha256": "0d03236984a3d24d9fc51f8a021aa0dec030558fc66a2e0e33630f4445a48363"
+      "sha256": "4179537fd7eec227bcd82f567517133368075063e7b1c642ff73c17d139bc28d"
     },
     {
       "name": "questions.db.br.002",
-      "url": "https://github.com/coding-on-py/offlinequiz-updates/releases/download/db-1796997778411/questions.db.br.002",
+      "url": "https://github.com/coding-on-py/offlinequiz-updates/releases/download/db-1798175316942/questions.db.br.002",
       "size": 99614720,
-      "sha256": "7891c576b504800c66d08a7b310b7740a7ace9444cc76390096fa4d5ec17f868"
+      "sha256": "f4e2d1326fe128282a56d006700bb40ec6e451b69721bd0db69843dd18475252"
     },
     {
       "name": "questions.db.br.003",
-      "url": "https://github.com/coding-on-py/offlinequiz-updates/releases/download/db-1796997778411/questions.db.br.003",
+      "url": "https://github.com/coding-on-py/offlinequiz-updates/releases/download/db-1798175316942/questions.db.br.003",
       "size": 99614720,
-      "sha256": "a0d208cafac0a1b8b931e05597a9076990058a14bee7b86880061e945b6f35ac"
+      "sha256": "50310f69331e675229a52acd81b527c3763e157c85e62e77370b964909f23cae"
     },
     {
       "name": "questions.db.br.004",
-      "url": "https://github.com/coding-on-py/offlinequiz-updates/releases/download/db-1796997778411/questions.db.br.004",
-      "size": 68596190,
-      "sha256": "b0ab2711013ab6197c58fbea182826a284826eb0db0757b3a5b952bc346481fc"
+      "url": "https://github.com/coding-on-py/offlinequiz-updates/releases/download/db-1798175316942/questions.db.br.004",
+      "size": 68861833,
+      "sha256": "f77fd9aab52cbd34d7628dc9fe43efe58659e1e17e937b0cb4703439f416e6f8"
     }
   ],
-  "signature": "0MqrbIbpqHVoMqi3u0fHvtMuRvNh+t23pC9Dn2duPNczfXGLoQ2bbdWWj1q0FgEw6tDDwpZWM1Wgdu5Xe4ORBg=="
+  "signature": "Y0oqW3XCfji6eoFyGwyLmPM3AF/TpGn8WPmLxVIywbJJye1UWp+nr2ilLPWqnmK/TTgPgKcchM8cewMsTRrfAQ=="
 }
